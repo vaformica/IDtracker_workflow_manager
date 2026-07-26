@@ -26,6 +26,13 @@ from .discovery import (
 )
 from .firebird_config import ConfigurationError, FirebirdBackendConfig
 from .locking import RegistryFileLock, RegistryLockTimeout
+from .legacy_import import (
+    export_legacy_review_reports,
+    list_duplicate_candidates,
+    list_orphan_sessions,
+    list_toml_identity_reviews,
+    scan_existing_data,
+)
 from .registry import (
     connect_database,
     create_tracking_targets_idempotent,
@@ -133,6 +140,9 @@ class FirebirdBackend:
             "database_exists": self.config.database_path.is_file(),
             "video_roots": [str(root) for root in self.config.video_roots],
             "toml_roots": [str(root) for root in self.config.toml_roots],
+            "legacy_roots": [
+                str(root) for root in self.config.existing_data_roots
+            ],
         }
 
     def list_directory(self, remote_path: str | None = None) -> dict[str, Any]:
@@ -686,6 +696,74 @@ class FirebirdBackend:
             )
         return {"toml_versions": rows}
 
+    def scan_legacy_data(self) -> dict[str, Any]:
+        authenticated_user = self.user_provider()
+        with self._lock():
+            result = scan_existing_data(
+                self.config.database_path,
+                self.config,
+                authenticated_user=authenticated_user,
+            )
+            target_export_path = export_tracking_targets_csv(
+                self.config.database_path,
+                self.config.exports_directory
+                / "tracking_targets_latest.csv",
+            )
+            result["tracking_targets_export"] = {
+                "path": str(target_export_path),
+                "sha256": sha256_file(target_export_path),
+            }
+            self._audit(
+                action="scan_existing_data",
+                details={
+                    "legacy_scan_id": result["legacy_scan_id"],
+                    "roots": result["roots"],
+                    "files_seen": result["files_seen"],
+                    "issue_count": result["issue_count"],
+                    "toml_reviews": result["toml_reviews"],
+                    "orphan_sessions": result["orphan_sessions"],
+                    "duplicate_candidates": result[
+                        "duplicate_candidates"
+                    ],
+                },
+                authenticated_user=authenticated_user,
+            )
+        return result
+
+    def list_legacy_reviews(self) -> dict[str, Any]:
+        if not self.config.database_path.is_file():
+            return {
+                "orphan_sessions": [],
+                "toml_identity_reviews": [],
+                "duplicate_candidates": [],
+            }
+        with self._lock():
+            return {
+                "orphan_sessions": list_orphan_sessions(
+                    self.config.database_path
+                ),
+                "toml_identity_reviews": list_toml_identity_reviews(
+                    self.config.database_path
+                ),
+                "duplicate_candidates": list_duplicate_candidates(
+                    self.config.database_path
+                ),
+            }
+
+    def export_legacy_reports(self) -> dict[str, Any]:
+        authenticated_user = self.user_provider()
+        with self._lock():
+            reports = export_legacy_review_reports(
+                self.config.database_path,
+                self.config.exports_directory,
+            )
+            self._audit(
+                action="export_legacy_review_reports",
+                details={"reports": reports},
+                authenticated_user=authenticated_user,
+            )
+        return {"reports": reports}
+
     def dispatch(self, action: str, parameters: dict[str, Any]) -> dict[str, Any]:
         if action == "health":
             self._require_parameters(action, parameters, allowed=frozenset())
@@ -834,6 +912,21 @@ class FirebirdBackend:
                     "tracking_target_id must be a string or null"
                 )
             return self.list_tomls(tracking_target_id=target_id)
+        if action == "scan_existing_data":
+            self._require_parameters(
+                action, parameters, allowed=frozenset()
+            )
+            return self.scan_legacy_data()
+        if action == "list_legacy_reviews":
+            self._require_parameters(
+                action, parameters, allowed=frozenset()
+            )
+            return self.list_legacy_reviews()
+        if action == "export_legacy_review_reports":
+            self._require_parameters(
+                action, parameters, allowed=frozenset()
+            )
+            return self.export_legacy_reports()
         raise ProtocolError(f"unsupported action: {action}")
 
     @staticmethod
@@ -931,6 +1024,9 @@ def dry_run_checks(config: FirebirdBackendConfig) -> dict[str, Any]:
         "all_discovery_roots_exist": all(
             root.is_dir() for root in config.discovery_roots
         ),
+        "all_legacy_roots_exist": all(
+            root.is_dir() for root in config.existing_data_roots
+        ),
         "ffmpeg_found": ffmpeg_found,
         "database_exists": config.database_path.is_file(),
     }
@@ -940,6 +1036,7 @@ def dry_run_checks(config: FirebirdBackendConfig) -> dict[str, Any]:
             for name in (
                 "registry_parent_exists",
                 "all_discovery_roots_exist",
+                "all_legacy_roots_exist",
                 "ffmpeg_found",
             )
         ),

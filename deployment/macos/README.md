@@ -1,6 +1,6 @@
 # macOS Application Bundle
 
-Create an isolated release-build environment and build the Stage 4 application
+Create an isolated release-build environment and build the current application
 from the repository root:
 
 ```bash

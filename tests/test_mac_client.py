@@ -156,6 +156,33 @@ class FakeTransport:
             }
         if action == "list_toml_versions":
             return {"toml_versions": []}
+        if action == "scan_existing_data":
+            return {
+                "legacy_scan_id": "legacyscan_1",
+                "files_seen": 4,
+                "issue_count": 0,
+                "toml_reviews": 1,
+                "orphan_sessions": 1,
+                "duplicate_candidates": 0,
+                "reports": {},
+            }
+        if action == "list_legacy_reviews":
+            return {
+                "orphan_sessions": [{"session_path": "/legacy/session"}],
+                "toml_identity_reviews": [
+                    {"toml_path": "/legacy/settings.toml"}
+                ],
+                "duplicate_candidates": [],
+            }
+        if action == "export_legacy_review_reports":
+            return {
+                "reports": {
+                    "orphan_sessions": {
+                        "path": "/registry/exports/orphan_sessions.csv",
+                        "row_count": 1,
+                    }
+                }
+            }
         raise AssertionError(f"unexpected action: {action}")
 
 
@@ -361,6 +388,25 @@ class MacClientTest(unittest.TestCase):
             self.skipTest("symlinks are unavailable")
 
         self.assertEqual(find_local_tomls(folder), [visible.resolve()])
+
+    def test_existing_data_review_stays_behind_remote_actions(self) -> None:
+        service = self._service()
+
+        scanned = service.scan_existing_data()
+        reviews = service.list_legacy_reviews()
+        reports = service.export_legacy_review_reports()
+
+        self.assertEqual(scanned["orphan_sessions"], 1)
+        self.assertEqual(len(reviews["toml_identity_reviews"]), 1)
+        self.assertIn("orphan_sessions", reports["reports"])
+        self.assertEqual(
+            [call[0] for call in self.transport.calls[-3:]],
+            [
+                "scan_existing_data",
+                "list_legacy_reviews",
+                "export_legacy_review_reports",
+            ],
+        )
 
 
 if __name__ == "__main__":

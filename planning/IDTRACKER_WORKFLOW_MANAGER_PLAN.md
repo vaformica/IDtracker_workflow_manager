@@ -939,6 +939,41 @@ For old session folders:
 
 Never guess silently.
 
+### Implemented Stage 7 inventory and review
+
+`legacy_scan_runs`, `legacy_inventory`, and `legacy_scan_issues` preserve the
+recognized file inventory, stable-observation state, manifest provenance, and
+scan problems. Administrator-configured `legacy_roots` bound the recursive
+scan; when omitted, the already-approved video/TOML roots are reused.
+
+Old sources remain read-only. Hidden files, symlinks, partial-transfer names,
+paths outside the approved roots, and the registry output tree are excluded.
+The configured minimum age and repeated unchanged observation count apply
+before any identity review, including when Globus preserved an old
+modification timestamp. Overlapping roots do not count as separate
+observations.
+
+`toml_identity_reviews` records exact metadata, conflicts, filename-only
+fallback evidence, and draft creation. Only an exact registered video path plus
+an explicit cell and one of `ba`, `fight`, `other`, or `unknown` can create a
+`DRAFT_NEEDS_HUMAN_CONFIRMATION` target. Scalar and multiline/list-valued
+IDtracker video keys are supported. An unknown explicit target ID or
+metadata conflicting with an explicit target ID always remains human review.
+
+`orphan_sessions` records `run_metadata.json`, `session.json`, historical
+session-link files, and recognized trajectory files grouped by canonical
+session directory. Trajectory discovery climbs to nearby `session.json`, and
+historical link files can associate run metadata with the session. A session
+must contain both `session.json` and trajectory output before exact identity is
+linkable. Only an exact existing target ID or exact registered
+video-path/cell/analysis combination is linkable metadata. Folder tokens remain
+suggestions.
+
+Trusted recognized manifests inside an approved root may contribute stable
+source IDs and supplied SHA-256 values to `legacy_inventory`.
+`legacy_duplicate_candidates` records repeated provenance across paths but
+never merges records automatically.
+
 ## 13. Duplicate And Rerun Control
 
 Before launching IDtracker, the GUI must check:

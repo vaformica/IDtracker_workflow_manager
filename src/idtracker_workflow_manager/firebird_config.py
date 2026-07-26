@@ -38,6 +38,7 @@ class FirebirdBackendConfig:
     registry_root: Path
     video_roots: tuple[Path, ...]
     toml_roots: tuple[Path, ...] = ()
+    legacy_roots: tuple[Path, ...] = ()
     ffmpeg_executable: str = "ffmpeg"
     video_extensions: tuple[str, ...] = DEFAULT_VIDEO_EXTENSIONS
     minimum_file_age_seconds: int = 300
@@ -68,6 +69,14 @@ class FirebirdBackendConfig:
         )
         if len(set(toml_roots)) != len(toml_roots):
             raise ConfigurationError("toml_roots must not contain duplicates")
+        raw_legacy_roots = raw.get("legacy_roots", [])
+        if not isinstance(raw_legacy_roots, list):
+            raise ConfigurationError("legacy_roots must be a list")
+        legacy_roots = tuple(
+            canonical_absolute_path(path) for path in raw_legacy_roots
+        )
+        if len(set(legacy_roots)) != len(legacy_roots):
+            raise ConfigurationError("legacy_roots must not contain duplicates")
 
         ffmpeg = str(raw.get("ffmpeg_executable", "ffmpeg")).strip()
         if not ffmpeg:
@@ -105,6 +114,7 @@ class FirebirdBackendConfig:
             registry_root=registry_root,
             video_roots=video_roots,
             toml_roots=toml_roots,
+            legacy_roots=legacy_roots,
             ffmpeg_executable=ffmpeg,
             video_extensions=extensions,
             minimum_file_age_seconds=minimum_age,
@@ -181,3 +191,10 @@ class FirebirdBackendConfig:
         """Return unique approved video/TOML roots in configured order."""
 
         return tuple(dict.fromkeys((*self.video_roots, *self.toml_roots)))
+
+    @property
+    def existing_data_roots(self) -> tuple[Path, ...]:
+        """Return explicit legacy roots or the already-approved intake roots."""
+
+        roots = self.legacy_roots or self.discovery_roots
+        return tuple(dict.fromkeys(roots))

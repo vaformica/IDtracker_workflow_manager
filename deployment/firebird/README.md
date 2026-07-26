@@ -21,10 +21,17 @@ Copy `backend.example.json` to a separate deployment-specific file and replace:
 ```text
 /data/labs/vformic1-swat-lab/REPLACE_WITH_APPROVED_VIDEO_ROOT
 /data/labs/vformic1-swat-lab/REPLACE_WITH_APPROVED_TOML_INBOX
+/data/labs/vformic1-swat-lab/REPLACE_WITH_APPROVED_EXISTING_DATA_ROOT
 ```
 
 Use only narrow roots the GUI is allowed to browse or scan. Roots may be added
 to both lists when a directory intentionally contains both videos and TOMLs.
+`legacy_roots` controls the recursive Stage 7 inventory of old sessions,
+trajectories, manifests, videos, and TOMLs. If omitted, existing-data scans are
+restricted to the union of `video_roots` and `toml_roots`.
+The configured minimum age and unchanged-scan count also gate legacy identity
+review and draft creation; merely preserving an old modification timestamp does
+not bypass the repeated observation requirement.
 The default `minimum_file_age_seconds` is 300 so recently changing Globus files
 are not offered as candidates immediately. The default
 `required_stable_scans` is 2, so even a transfer that preserves an old

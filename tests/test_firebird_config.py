@@ -69,6 +69,24 @@ class FirebirdConfigTest(unittest.TestCase):
                         }
                     )
 
+    def test_existing_data_roots_are_explicit_or_reuse_approved_roots(
+        self,
+    ) -> None:
+        self.assertEqual(
+            self.config.existing_data_roots,
+            self.config.discovery_roots,
+        )
+        legacy_root = self.root / "legacy"
+        legacy_root.mkdir()
+        configured = FirebirdBackendConfig.from_mapping(
+            {
+                "registry_root": str(self.registry_root),
+                "video_roots": [str(self.video_root)],
+                "legacy_roots": [str(legacy_root)],
+            }
+        )
+        self.assertEqual(configured.existing_data_roots, (legacy_root,))
+
 
 if __name__ == "__main__":
     unittest.main()

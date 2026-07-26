@@ -6,6 +6,9 @@
   "toml_roots": [
     "/data/labs/vformic1-swat-lab/REPLACE_WITH_APPROVED_TOML_INBOX"
   ],
+  "legacy_roots": [
+    "/data/labs/vformic1-swat-lab/REPLACE_WITH_APPROVED_EXISTING_DATA_ROOT"
+  ],
   "ffmpeg_executable": "ffmpeg",
   "minimum_file_age_seconds": 300,
   "required_stable_scans": 2,

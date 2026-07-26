@@ -96,18 +96,21 @@ class RemoteIntakeApp:
         self.preview_tab = ttk.Frame(self.notebook)
         self.targets_tab = ttk.Frame(self.notebook)
         self.toml_tab = ttk.Frame(self.notebook)
+        self.legacy_tab = ttk.Frame(self.notebook)
         self.notebook.add(self.browser_tab, text="Browse Firebird")
         self.notebook.add(self.discovery_tab, text="New files")
         self.notebook.add(self.intake_tab, text="Register videos")
         self.notebook.add(self.preview_tab, text="Still preview")
         self.notebook.add(self.targets_tab, text="Occupied cells")
         self.notebook.add(self.toml_tab, text="Attach TOMLs")
+        self.notebook.add(self.legacy_tab, text="Existing data review")
         self._build_browser()
         self._build_discovery()
         self._build_intake()
         self._build_preview()
         self._build_targets()
         self._build_tomls()
+        self._build_legacy_review()
 
     def _tree(
         self,
@@ -404,6 +407,73 @@ class RemoteIntakeApp:
             textvariable=self.toml_result,
             wraplength=1100,
         ).pack(anchor="w", padx=6, pady=4)
+
+    def _build_legacy_review(self) -> None:
+        controls = ttk.Frame(self.legacy_tab)
+        controls.pack(fill="x", padx=6, pady=5)
+        ttk.Button(
+            controls,
+            text="Scan approved existing-data roots…",
+            command=self._scan_existing_data,
+        ).pack(side="left")
+        ttk.Button(
+            controls,
+            text="Refresh review records",
+            command=self._refresh_legacy_reviews,
+        ).pack(side="left", padx=5)
+        ttk.Button(
+            controls,
+            text="Export review CSVs",
+            command=self._export_legacy_reports,
+        ).pack(side="left")
+        ttk.Label(
+            self.legacy_tab,
+            text=(
+                "Sources are read-only. Exact metadata may create DRAFT "
+                "targets; uncertain identity, orphans, and duplicates remain "
+                "for human review. This stage never launches IDtracker."
+            ),
+            wraplength=1100,
+        ).pack(anchor="w", padx=6)
+
+        review_notebook = ttk.Notebook(self.legacy_tab)
+        review_notebook.pack(fill="both", expand=True, padx=6, pady=5)
+        toml_panel = ttk.Frame(review_notebook)
+        orphan_panel = ttk.Frame(review_notebook)
+        duplicate_panel = ttk.Frame(review_notebook)
+        review_notebook.add(toml_panel, text="TOML identity")
+        review_notebook.add(orphan_panel, text="Session identity")
+        review_notebook.add(duplicate_panel, text="Possible duplicates")
+        self.legacy_toml_tree = self._tree(
+            toml_panel,
+            (
+                "status",
+                "evidence",
+                "cell",
+                "analysis",
+                "target_id",
+                "toml_path",
+            ),
+            selectmode="browse",
+        )
+        self.legacy_orphan_tree = self._tree(
+            orphan_panel,
+            ("status", "reason", "target_id", "session_path"),
+            selectmode="browse",
+        )
+        self.legacy_duplicate_tree = self._tree(
+            duplicate_panel,
+            ("evidence", "value", "count", "paths"),
+            selectmode="browse",
+        )
+        self.legacy_result = tk.StringVar(
+            value="No existing-data review has been loaded."
+        )
+        ttk.Label(
+            self.legacy_tab,
+            textvariable=self.legacy_result,
+            wraplength=1100,
+        ).pack(anchor="w", padx=6, pady=(0, 5))
 
     def _load_layout_positions(self) -> None:
         for child in self.position_frame.winfo_children():
@@ -1057,6 +1127,101 @@ class RemoteIntakeApp:
             f"for {target_id}\nRegistry copy: "
             f"{version['toml_registry_path']}"
         )
+
+    def _scan_existing_data(self) -> None:
+        if not messagebox.askyesno(
+            "Scan existing Firebird data",
+            "Recursively inventory only the administrator-approved legacy "
+            "roots?\n\nDiscovered source files will not be changed. The "
+            "registry will receive inventory/review records, and only exact "
+            "video + cell + analysis metadata may create DRAFT targets.",
+        ):
+            return
+        result = self._run(
+            "Scanning approved existing-data roots on Firebird…",
+            lambda: self._require_service().scan_existing_data(),
+        )
+        if result is None:
+            return
+        self._refresh_legacy_reviews()
+        self.legacy_result.set(
+            f"Scan complete: {result['files_seen']} recognized files; "
+            f"{result['toml_reviews']} TOML reviews; "
+            f"{result['orphan_sessions']} unresolved sessions; "
+            f"{result['duplicate_candidates']} possible duplicate groups; "
+            f"{result['issue_count']} issue(s)."
+        )
+
+    def _refresh_legacy_reviews(self) -> None:
+        result = self._run(
+            "Loading existing-data review records…",
+            lambda: self._require_service().list_legacy_reviews(),
+        )
+        if result is None:
+            return
+        self.legacy_toml_tree.delete(
+            *self.legacy_toml_tree.get_children()
+        )
+        for row in result["toml_identity_reviews"]:
+            self.legacy_toml_tree.insert(
+                "",
+                "end",
+                values=(
+                    row["review_status"],
+                    row["evidence_level"],
+                    row.get("suggested_cell_label") or "",
+                    row.get("suggested_analysis_type") or "",
+                    row.get("suggested_tracking_target_id") or "",
+                    row["toml_path"],
+                ),
+            )
+        self.legacy_orphan_tree.delete(
+            *self.legacy_orphan_tree.get_children()
+        )
+        for row in result["orphan_sessions"]:
+            self.legacy_orphan_tree.insert(
+                "",
+                "end",
+                values=(
+                    row["review_status"],
+                    row["orphan_reason"],
+                    row.get("suggested_tracking_target_id") or "",
+                    row["session_path"],
+                ),
+            )
+        self.legacy_duplicate_tree.delete(
+            *self.legacy_duplicate_tree.get_children()
+        )
+        for row in result["duplicate_candidates"]:
+            self.legacy_duplicate_tree.insert(
+                "",
+                "end",
+                values=(
+                    row["evidence_kind"],
+                    row["evidence_value"],
+                    row["candidate_count"],
+                    row["paths_json"],
+                ),
+            )
+        self.legacy_result.set(
+            f"Loaded {len(result['toml_identity_reviews'])} TOML review(s), "
+            f"{len(result['orphan_sessions'])} session record(s), and "
+            f"{len(result['duplicate_candidates'])} duplicate candidate(s)."
+        )
+
+    def _export_legacy_reports(self) -> None:
+        result = self._run(
+            "Exporting existing-data review CSVs on Firebird…",
+            lambda: self._require_service().export_legacy_review_reports(),
+        )
+        if result is None:
+            return
+        reports = result["reports"]
+        summary = "; ".join(
+            f"{name}: {report['row_count']} row(s) at {report['path']}"
+            for name, report in sorted(reports.items())
+        )
+        self.legacy_result.set(summary)
 
 
 def main(argv: list[str] | None = None) -> int:

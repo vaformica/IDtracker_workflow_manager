@@ -371,6 +371,11 @@ Requirements:
 
 Goal: bootstrap the registry from old videos, TOMLs, and session folders.
 
+Implementation status: completed in Stage 7 after verification and commit.
+Source scanning is read-only. Exact registered-video, cell, and analysis
+metadata may create an explicitly marked draft target; filename-only,
+conflicting, orphaned, or duplicate identity remains human review work.
+
 Deliverables:
 
 - Read-only recursive scanner for Firebird roots.

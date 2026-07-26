@@ -10,12 +10,11 @@ folders as the source of truth. The central unit will be a stable
 
 ## Current status
 
-Stage 6 adds conservative TOML intake to the installable SSH-only Mac
-application. Users can upload local TOML files or folders, select discovered
-TOMLs already on Firebird, inspect ranked identity evidence, and explicitly
-attach a TOML to one tracking target. Firebird preserves the original, creates
-a versioned authoritative copy and metadata sidecar, and records history in
-SQLite.
+Stage 7 adds conservative existing-data inventory and identity review to the
+installable SSH-only Mac application. It recursively inventories only
+administrator-approved Firebird roots, reads old TOMLs, session metadata,
+trajectories, transfer manifests, and sidecars without modifying them, and
+produces explicit TOML, orphan-session, and possible-duplicate review records.
 
 The Stage 2 GUI remains a local development prototype. Do **not** use it to
 register shared lab data because it opens SQLite and videos locally. No shared
@@ -54,7 +53,7 @@ standalone prototype is the scientifically preferred post-processing code.
 - Python 3.10 or newer
 - `make` (optional; the underlying test command can be run directly)
 
-The Stage 6 Python package has no third-party runtime dependencies. The Mac app
+The Stage 7 Python package has no third-party runtime dependencies. The Mac app
 requires Tkinter plus the system `ssh` and `scp` commands. Still generation in
 the local prototype requires an external `ffmpeg` executable available on
 `PATH`. In the planned shared deployment, ffmpeg runs on Firebird.
@@ -74,8 +73,7 @@ still PNGs into a disposable local cache, and display them for cell selection.
 Target creation and every authoritative database mutation will run on
 Firebird. Mac cache paths will never become registry identity.
 
-The next implementation unit is **Stage 7: Existing Data Import And Orphan
-Discovery**.
+The next implementation unit is **Stage 8: IDtracker Run Manager**.
 
 ## Setup
 
@@ -107,7 +105,9 @@ stable IDs, duplicate-safe target creation, discovery scans/events, serialized
 access, the JSON protocol, authenticated provenance, remote browsing, ffmpeg
 fallback, still hashes, SSH request validation, verified cache downloads,
 layout validation, remote target exports, TOML hashing and upload, conservative
-matching, immutable registry copies, metadata sidecars, and version history.
+matching, immutable registry copies, metadata sidecars, version history,
+read-only legacy inventory, exact-metadata draft creation, orphan sessions,
+trusted manifest provenance, and possible-duplicate reporting.
 
 ## Firebird backend CLI
 
@@ -118,7 +118,7 @@ idtracker-firebird-backend
 ```
 
 It reads one versioned JSON request from standard input and writes one JSON
-response. Supported actions through Stage 6 are:
+response. Supported actions through Stage 7 are:
 
 - `health`
 - `list_directory`
@@ -136,6 +136,9 @@ response. Supported actions through Stage 6 are:
 - `inspect_toml`
 - `attach_toml`
 - `list_toml_versions`
+- `scan_existing_data`
+- `list_legacy_reviews`
+- `export_legacy_review_reports`
 
 Example using a local test configuration:
 
@@ -178,9 +181,9 @@ repeated-observation check also protects against transfers that preserve an old
 modification timestamp.
 
 Names, sizes, and timestamps are discovery evidence—not authoritative video
-identity—and never cause files to be silently merged. Stage 7 will add optional
-trusted transfer-sidecar/Globus-manifest reconciliation and explicit review of
-possible moves or duplicates.
+identity—and never cause files to be silently merged. Existing-data scanning
+can ingest optional trusted transfer-sidecar/Globus-manifest source IDs and
+SHA-256 values, but possible moves or duplicates remain explicit review items.
 
 ## Mac SSH transport
 
@@ -255,6 +258,59 @@ changed TOMLs become sequential versions and prior versions remain preserved.
 The original local or Firebird TOML is never modified or removed. Schema fields
 reserve future template/automatic-generation provenance, but Stage 6 does not
 generate TOMLs or launch IDtracker.
+
+## Existing data review
+
+The **Existing data review** tab runs a separate recursive inventory over
+`legacy_roots` configured by the Firebird administrator. When `legacy_roots`
+is omitted, it is restricted to the already-approved video and TOML intake
+roots. The scanner recognizes:
+
+- configured video extensions and TOMLs;
+- `run_metadata.json` and `session.json`;
+- historical `session_link.txt` and `session_path.txt` pointers;
+- supported trajectory names such as `trajectories.npy`,
+  `trajectories_wo_gaps.npy`, `trajectories.csv`, and HDF5 equivalents;
+- adjacent `.metadata.json` files;
+- `globus_manifest.json`, `transfer_manifest.json`, and `*.manifest.json`.
+
+Hidden files, symlinks, partial-transfer names, paths outside approved roots,
+and the registry's own output tree are not followed as source data. TOMLs and
+small metadata files are hashed; large videos and trajectories are not silently
+content-hashed. The same minimum-age and repeated-unchanged-observation rules
+apply before files contribute identity review, so a Globus transfer that
+preserves an old timestamp is not trusted on its first scan.
+
+Both scalar `video_path` and multiline/list-valued IDtracker keys such as
+`video_paths` are supported. An old TOML creates a target only when it contains
+an exact registered video path plus explicit cell and analysis metadata. The
+resulting target is marked
+`DRAFT_NEEDS_HUMAN_CONFIRMATION`. Exact existing target IDs are recorded as
+identified without creating a duplicate. Unknown explicit IDs, filename-only
+matches, incomplete metadata, and conflicts remain
+`NEEDS_HUMAN_IDENTITY_REVIEW`.
+
+Session metadata links only through an exact registered `tracking_target_id` or
+an exact registered video-path/cell/analysis combination, and only when both
+`session.json` and recognized trajectory output are present. Trajectory
+discovery climbs to nearby session metadata and historical session-link files
+can join run metadata to the canonical session folder. Trajectory-only,
+incomplete, and ambiguous sessions remain unresolved orphan records. A stable
+target token found only in a folder path is a suggestion, never an automatic
+link.
+
+Trusted manifests may contribute a stable source ID or supplied SHA-256.
+Repeated source IDs or checksums across paths create possible-duplicate groups;
+they are never automatically merged. Each scan refreshes three Firebird CSV
+reports:
+
+- `orphan_sessions.csv`;
+- `toml_identity_review_needed.csv`;
+- `duplicates_audit.csv`.
+
+SQLite remains authoritative for the inventory and review records. Stage 7
+does not attach orphan sessions, approve draft identities, modify discovered
+sources, or launch IDtracker.
 
 Build the self-contained app archive from the isolated build environment with:
 

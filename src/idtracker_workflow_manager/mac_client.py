@@ -492,6 +492,45 @@ class RemoteIntakeService:
             raise SSHTransportError("invalid TOML-version response")
         return versions
 
+    def scan_existing_data(self) -> dict[str, Any]:
+        result = self.transport.request("scan_existing_data")
+        for field in (
+            "files_seen",
+            "issue_count",
+            "toml_reviews",
+            "orphan_sessions",
+            "duplicate_candidates",
+        ):
+            if not isinstance(result.get(field), int):
+                raise SSHTransportError(
+                    f"invalid existing-data scan field: {field}"
+                )
+        if not isinstance(result.get("reports"), dict):
+            raise SSHTransportError(
+                "existing-data scan omitted review reports"
+            )
+        return result
+
+    def list_legacy_reviews(self) -> dict[str, list[dict[str, Any]]]:
+        result = self.transport.request("list_legacy_reviews")
+        expected = (
+            "orphan_sessions",
+            "toml_identity_reviews",
+            "duplicate_candidates",
+        )
+        for field in expected:
+            if not isinstance(result.get(field), list):
+                raise SSHTransportError(
+                    f"invalid existing-data review field: {field}"
+                )
+        return {field: result[field] for field in expected}
+
+    def export_legacy_review_reports(self) -> dict[str, Any]:
+        result = self.transport.request("export_legacy_review_reports")
+        if not isinstance(result.get("reports"), dict):
+            raise SSHTransportError("invalid legacy report export response")
+        return result
+
 
 def layout_position_count(layout: str) -> int:
     """Return the planned number of visible positions for a known layout."""

@@ -392,6 +392,37 @@ class RemoteBackendTest(unittest.TestCase):
         )
         self.assertFalse(rejected["ok"])
 
+    def test_existing_data_scan_returns_remote_review_reports(self) -> None:
+        session = self.video_root / "old_session"
+        trajectory = session / "trajectories" / "trajectories.npy"
+        trajectory.parent.mkdir(parents=True)
+        trajectory.write_bytes(b"trajectory")
+        toml = self.toml_root / "unknown_B3.toml"
+        toml.write_text("threshold = 10\n", encoding="utf-8")
+
+        scanned = self._request("scan_existing_data", {})
+        reviewed = self._request("list_legacy_reviews", {})
+        exported = self._request("export_legacy_review_reports", {})
+
+        self.assertTrue(scanned["ok"])
+        self.assertEqual(scanned["data"]["orphan_sessions"], 1)
+        self.assertTrue(
+            Path(
+                scanned["data"]["tracking_targets_export"]["path"]
+            ).is_file()
+        )
+        self.assertTrue(reviewed["ok"])
+        self.assertEqual(
+            len(reviewed["data"]["toml_identity_reviews"]), 1
+        )
+        self.assertEqual(len(reviewed["data"]["orphan_sessions"]), 1)
+        self.assertTrue(exported["ok"])
+        reports = exported["data"]["reports"]
+        self.assertTrue(Path(reports["orphan_sessions"]["path"]).is_file())
+        self.assertTrue(
+            Path(reports["toml_identity_review_needed"]["path"]).is_file()
+        )
+
     def test_concurrent_remote_registrations_are_serialized_and_valid(self) -> None:
         videos = [
             self.video_root / "camera_1.mp4",
