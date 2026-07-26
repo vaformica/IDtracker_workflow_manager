@@ -25,8 +25,11 @@ from .firebird_config import ConfigurationError, FirebirdBackendConfig
 from .locking import RegistryFileLock, RegistryLockTimeout
 from .registry import (
     connect_database,
+    create_tracking_targets_idempotent,
+    export_tracking_targets_csv,
     export_videos_csv,
     initialize_database,
+    list_tracking_targets,
     record_still_failure,
     record_still_success,
     upsert_video,
@@ -402,6 +405,122 @@ class FirebirdBackend:
             "output_hash": output_hash,
         }
 
+    def list_targets(self, *, video_id: str | None = None) -> dict[str, Any]:
+        if not self.config.database_path.is_file():
+            return {"targets": []}
+        with self._lock():
+            initialize_database(self.config.database_path)
+            targets = list_tracking_targets(
+                self.config.database_path, video_id=video_id
+            )
+        return {"targets": targets}
+
+    def create_targets(
+        self,
+        *,
+        video_id: str,
+        cell_labels: list[str],
+        analysis_type: str,
+    ) -> dict[str, Any]:
+        authenticated_user = self.user_provider()
+        with self._lock():
+            initialize_database(self.config.database_path)
+            with connect_database(self.config.database_path) as connection:
+                video = connection.execute(
+                    """
+                    SELECT still_png_path, still_hash,
+                           still_generation_status
+                    FROM videos
+                    WHERE video_id = ?
+                    """,
+                    (video_id,),
+                ).fetchone()
+            if video is None:
+                raise ValueError(f"unknown video_id: {video_id}")
+            if (
+                video["still_generation_status"] != "SUCCESS"
+                or not video["still_png_path"]
+                or not video["still_hash"]
+            ):
+                raise ValueError(
+                    "target creation requires a successfully generated still"
+                )
+            still_path = Path(video["still_png_path"]).resolve(strict=False)
+            if not still_path.is_relative_to(
+                self.config.stills_directory.resolve(strict=False)
+            ):
+                raise ValueError(
+                    "registered still is outside the authoritative still root"
+                )
+            if not still_path.is_file():
+                raise ValueError("registered still file is missing")
+            actual_still_hash = sha256_file(still_path)
+            if actual_still_hash != video["still_hash"]:
+                raise ValueError(
+                    "registered still hash mismatch; regenerate the still"
+                )
+            result = create_tracking_targets_idempotent(
+                self.config.database_path,
+                video_id,
+                cell_labels,
+                analysis_type,
+                created_by=authenticated_user,
+            )
+            output_path = export_tracking_targets_csv(
+                self.config.database_path,
+                self.config.exports_directory
+                / "tracking_targets_latest.csv",
+            )
+            output_hash = sha256_file(output_path)
+            self._audit(
+                action="create_tracking_targets",
+                details={
+                    "video_id": video_id,
+                    "analysis_type": analysis_type,
+                    "requested_cell_labels": cell_labels,
+                    "verified_still_hash": actual_still_hash,
+                    "created_target_ids": [
+                        row["tracking_target_id"]
+                        for row in result["created"]
+                    ],
+                    "existing_target_ids": [
+                        row["tracking_target_id"]
+                        for row in result["existing"]
+                    ],
+                    "export_path": str(output_path),
+                    "export_hash": output_hash,
+                },
+                authenticated_user=authenticated_user,
+            )
+        return {
+            **result,
+            "export_path": str(output_path),
+            "export_hash": output_hash,
+        }
+
+    def export_targets(self) -> dict[str, Any]:
+        authenticated_user = self.user_provider()
+        with self._lock():
+            initialize_database(self.config.database_path)
+            output_path = export_tracking_targets_csv(
+                self.config.database_path,
+                self.config.exports_directory
+                / "tracking_targets_latest.csv",
+            )
+            output_hash = sha256_file(output_path)
+            self._audit(
+                action="export_tracking_targets",
+                details={
+                    "output_path": str(output_path),
+                    "output_hash": output_hash,
+                },
+                authenticated_user=authenticated_user,
+            )
+        return {
+            "output_path": str(output_path),
+            "output_hash": output_hash,
+        }
+
     def dispatch(self, action: str, parameters: dict[str, Any]) -> dict[str, Any]:
         if action == "health":
             self._require_parameters(action, parameters, allowed=frozenset())
@@ -461,6 +580,44 @@ class FirebirdBackend:
         if action == "export_videos":
             self._require_parameters(action, parameters, allowed=frozenset())
             return self.export_videos()
+        if action == "list_tracking_targets":
+            self._require_parameters(
+                action, parameters, allowed=frozenset({"video_id"})
+            )
+            video_id = parameters.get("video_id")
+            if video_id is not None and not isinstance(video_id, str):
+                raise ProtocolError("video_id must be a string or null")
+            return self.list_targets(video_id=video_id)
+        if action == "create_tracking_targets":
+            self._require_parameters(
+                action,
+                parameters,
+                allowed=frozenset(
+                    {"video_id", "cell_labels", "analysis_type"}
+                ),
+                required=frozenset(
+                    {"video_id", "cell_labels", "analysis_type"}
+                ),
+            )
+            video_id = parameters["video_id"]
+            cell_labels = parameters["cell_labels"]
+            analysis_type = parameters["analysis_type"]
+            if not isinstance(video_id, str):
+                raise ProtocolError("video_id must be a string")
+            if not isinstance(cell_labels, list) or any(
+                not isinstance(value, str) for value in cell_labels
+            ):
+                raise ProtocolError("cell_labels must be a list of strings")
+            if not isinstance(analysis_type, str):
+                raise ProtocolError("analysis_type must be a string")
+            return self.create_targets(
+                video_id=video_id,
+                cell_labels=cell_labels,
+                analysis_type=analysis_type,
+            )
+        if action == "export_tracking_targets":
+            self._require_parameters(action, parameters, allowed=frozenset())
+            return self.export_targets()
         raise ProtocolError(f"unsupported action: {action}")
 
     @staticmethod

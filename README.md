@@ -10,11 +10,10 @@ folders as the source of truth. The central unit will be a stable
 
 ## Current status
 
-Stage 4 adds the installable, SSH-only Mac remote-intake application to the
-Stage 3 Firebird foundation. It provides first-run connection configuration,
-server-approved browsing, separate video/TOML discovery queues, explicit
-multi-video labeling and registration, remote still generation, verified
-downloads, image display, and a guarded disposable cache.
+Stage 5 adds occupied-cell selection and remote tracking-target creation to the
+installable, SSH-only Stage 4 Mac application. It provides explicit 20-position
+BA and 12-position fight layouts, manual other/unknown labels, existing-target
+display, duplicate-safe remote creation, and a current Firebird CSV export.
 
 The Stage 2 GUI remains a local development prototype. Do **not** use it to
 register shared lab data because it opens SQLite and videos locally. No shared
@@ -52,7 +51,7 @@ standalone prototype is the scientifically preferred post-processing code.
 - Python 3.10 or newer
 - `make` (optional; the underlying test command can be run directly)
 
-The Stage 4 Python package has no third-party runtime dependencies. The Mac app
+The Stage 5 Python package has no third-party runtime dependencies. The Mac app
 requires Tkinter plus the system `ssh` and `scp` commands. Still generation in
 the local prototype requires an external `ffmpeg` executable available on
 `PATH`. In the planned shared deployment, ffmpeg runs on Firebird.
@@ -72,8 +71,7 @@ still PNGs into a disposable local cache, and display them for cell selection.
 Target creation and every authoritative database mutation will run on
 Firebird. Mac cache paths will never become registry identity.
 
-The next implementation unit is **Stage 5: Occupied Cell Selection And Remote
-Target Creation**.
+The next implementation unit is **Stage 6: TOML Import And Manual Attach**.
 
 ## Setup
 
@@ -101,9 +99,10 @@ python3 -m unittest discover -s tests -v
 ```
 
 The test suite covers package import, schemas, canonical paths, video upserts,
-stable IDs, duplicate rejection, discovery scans/events, serialized access,
-the JSON protocol, authenticated provenance, remote browsing, ffmpeg fallback,
-still hashes, SSH request validation, and verified cache downloads.
+stable IDs, duplicate-safe target creation, discovery scans/events, serialized
+access, the JSON protocol, authenticated provenance, remote browsing, ffmpeg
+fallback, still hashes, SSH request validation, verified cache downloads,
+layout validation, and remote target exports.
 
 ## Firebird backend CLI
 
@@ -114,7 +113,7 @@ idtracker-firebird-backend
 ```
 
 It reads one versioned JSON request from standard input and writes one JSON
-response. Supported Stage 3 actions are:
+response. Supported actions through Stage 5 are:
 
 - `health`
 - `list_directory`
@@ -125,6 +124,9 @@ response. Supported Stage 3 actions are:
 - `generate_still`
 - `get_still_status`
 - `export_videos`
+- `list_tracking_targets`
+- `create_tracking_targets`
+- `export_tracking_targets`
 
 Example using a local test configuration:
 
@@ -192,10 +194,27 @@ show separate unregistered-video and unattached-TOML queues, label and register
 multiple videos, generate stills on Firebird, and display hash-verified cached
 PNGs. Clearing the marked Mac cache never sends a delete action to Firebird.
 
-Build the self-contained app bundle with:
+After a verified still is displayed, the **Occupied cells** tab provides:
+
+- 20 visible BA positions or 12 visible fight positions;
+- explicit labels for every checked position, because the repository has no
+  authoritative position-to-label map and the app must not invent one;
+- manual comma/newline-separated labels for other or unknown layouts;
+- existing targets for the selected Firebird video;
+- a confirmation showing video, analysis type, and labels before creation;
+- counts of newly created versus already-existing targets;
+- the canonical Firebird path and SHA-256 of
+  `tracking_targets_latest.csv`.
+
+The Mac rechecks its cached still hash and Firebird independently rechecks the
+authoritative still hash before target creation. Target requests contain only
+the stable `video_id`, explicit labels, and analysis type—never the Mac cache
+path.
+
+Build the self-contained app archive from the isolated build environment with:
 
 ```bash
-python3 deployment/macos/build_app.py
+venv-mac/bin/python deployment/macos/build_app.py
 ```
 
 See [`deployment/macos/README.md`](deployment/macos/README.md) for installation,

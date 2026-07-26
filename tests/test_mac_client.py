@@ -18,6 +18,8 @@ from idtracker_workflow_manager.mac_client import (
     DisposableStillCache,
     RemoteIntakeService,
     VideoRegistration,
+    layout_position_count,
+    selected_position_labels,
 )
 from idtracker_workflow_manager.remote_backend import (
     BACKEND_NAME,
@@ -88,6 +90,38 @@ class FakeTransport:
             }
         if action == "list_directory":
             return {"path": None, "entries": []}
+        if action == "list_tracking_targets":
+            return {
+                "targets": [
+                    {
+                        "tracking_target_id": "target_1",
+                        "video_id": parameters["video_id"],
+                        "cell_label": "B3",
+                        "analysis_type": "fight",
+                    }
+                ]
+            }
+        if action == "create_tracking_targets":
+            return {
+                "created": [
+                    {
+                        "tracking_target_id": "target_2",
+                        "cell_label": parameters["cell_labels"][0],
+                    }
+                ],
+                "existing": [],
+                "export_path": (
+                    "/firebird/exports/tracking_targets_latest.csv"
+                ),
+                "export_hash": "a" * 64,
+            }
+        if action == "export_tracking_targets":
+            return {
+                "output_path": (
+                    "/firebird/exports/tracking_targets_latest.csv"
+                ),
+                "output_hash": "a" * 64,
+            }
         raise AssertionError(f"unexpected action: {action}")
 
 
@@ -185,6 +219,10 @@ class MacClientTest(unittest.TestCase):
             "/firebird/registry/stills/fight.png",
         )
         self.assertTrue(preview.local_cache_path.is_file())
+        preview.verify_local_cache()
+        preview.local_cache_path.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            preview.verify_local_cache()
 
     def test_cache_clear_requires_marker_and_never_follows_directories(self) -> None:
         self.cache.directory.mkdir()
@@ -205,6 +243,43 @@ class MacClientTest(unittest.TestCase):
         unexpected.mkdir()
         with self.assertRaisesRegex(ValueError, "unexpected cache directory"):
             self.cache.clear()
+
+    def test_layout_positions_require_explicit_unique_labels(self) -> None:
+        self.assertEqual(layout_position_count("ba"), 20)
+        self.assertEqual(layout_position_count("fight"), 12)
+        self.assertEqual(layout_position_count("other"), 0)
+        with self.assertRaisesRegex(ValueError, "position 1"):
+            selected_position_labels([(True, ""), (False, "")])
+        with self.assertRaisesRegex(ValueError, "duplicates"):
+            selected_position_labels([(True, "b3"), (True, "B3")])
+        self.assertEqual(
+            selected_position_labels([(True, "b3"), (False, "")]),
+            ["B3"],
+        )
+
+    def test_remote_target_workflow_never_submits_cache_path(self) -> None:
+        service = self._service()
+
+        existing = service.list_targets("video_1")
+        result = service.create_targets(
+            video_id="video_1",
+            cell_labels=["b3"],
+            analysis_type="fight",
+        )
+
+        self.assertEqual(existing[0]["cell_label"], "B3")
+        self.assertEqual(result["created"][0]["cell_label"], "B3")
+        action, parameters = self.transport.calls[-1]
+        self.assertEqual(action, "create_tracking_targets")
+        self.assertEqual(
+            parameters,
+            {
+                "video_id": "video_1",
+                "cell_labels": ["B3"],
+                "analysis_type": "fight",
+            },
+        )
+        self.assertNotIn("cache", json.dumps(parameters).lower())
 
 
 if __name__ == "__main__":

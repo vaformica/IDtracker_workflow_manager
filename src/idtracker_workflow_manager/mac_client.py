@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -216,6 +217,21 @@ class StillPreview:
     frame_number: int
     local_cache_path: Path
 
+    def verify_local_cache(self) -> None:
+        if not self.local_cache_path.is_file():
+            raise ValueError(
+                "the verified cached still is missing; download it again"
+            )
+        digest = hashlib.sha256()
+        with self.local_cache_path.open("rb") as input_file:
+            for chunk in iter(lambda: input_file.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != self.still_sha256:
+            raise ValueError(
+                "the cached still no longer matches its verified SHA-256; "
+                "download it again"
+            )
+
 
 class RemoteIntakeService:
     """Stage 4 remote intake workflow with no direct Firebird file access."""
@@ -347,6 +363,89 @@ class RemoteIntakeService:
             frame_number=result["still_frame_number"],
             local_cache_path=local_path,
         )
+
+    def list_targets(self, video_id: str) -> list[dict[str, Any]]:
+        if not video_id.strip():
+            raise ValueError("video_id must not be empty")
+        targets = self.transport.request(
+            "list_tracking_targets", {"video_id": video_id}
+        ).get("targets")
+        if not isinstance(targets, list):
+            raise SSHTransportError("invalid tracking-target response")
+        return targets
+
+    def create_targets(
+        self,
+        *,
+        video_id: str,
+        cell_labels: list[str],
+        analysis_type: str,
+    ) -> dict[str, Any]:
+        normalized_labels = [
+            label.strip().upper() for label in cell_labels if label.strip()
+        ]
+        if not normalized_labels:
+            raise ValueError("select and label at least one occupied cell")
+        if len(normalized_labels) != len(set(normalized_labels)):
+            raise ValueError("occupied cell labels contain duplicates")
+        if analysis_type not in VIDEO_TYPES:
+            raise ValueError(
+                "analysis_type must be ba, fight, other, or unknown"
+            )
+        result = self.transport.request(
+            "create_tracking_targets",
+            {
+                "video_id": video_id,
+                "cell_labels": normalized_labels,
+                "analysis_type": analysis_type,
+            },
+        )
+        for key in ("created", "existing"):
+            if not isinstance(result.get(key), list):
+                raise SSHTransportError(
+                    f"invalid create-target response field: {key}"
+                )
+        if not isinstance(result.get("export_path"), str):
+            raise SSHTransportError(
+                "create-target response omitted Firebird export path"
+            )
+        return result
+
+    def export_targets(self) -> dict[str, Any]:
+        return self.transport.request("export_tracking_targets")
+
+
+def layout_position_count(layout: str) -> int:
+    """Return the planned number of visible positions for a known layout."""
+
+    normalized = layout.strip().lower()
+    if normalized == "ba":
+        return 20
+    if normalized == "fight":
+        return 12
+    if normalized in {"other", "unknown"}:
+        return 0
+    raise ValueError("layout must be ba, fight, other, or unknown")
+
+
+def selected_position_labels(
+    selections: list[tuple[bool, str]],
+) -> list[str]:
+    """Validate explicit labels for checked visual positions."""
+
+    labels: list[str] = []
+    for position, (selected, label) in enumerate(selections, start=1):
+        if not selected:
+            continue
+        normalized = label.strip().upper()
+        if not normalized:
+            raise ValueError(
+                f"occupied position {position} requires an explicit cell label"
+            )
+        labels.append(normalized)
+    if len(labels) != len(set(labels)):
+        raise ValueError("occupied cell labels contain duplicates")
+    return labels
 
 
 def default_profile_path() -> Path:

@@ -13,9 +13,12 @@ from .mac_client import (
     ConnectionProfile,
     ConnectionProfileStore,
     RemoteIntakeService,
+    StillPreview,
     VideoRegistration,
     default_cache_directory,
     default_profile_path,
+    layout_position_count,
+    selected_position_labels,
 )
 
 
@@ -37,6 +40,10 @@ class RemoteIntakeApp:
         self.intake_rows: dict[str, dict[str, Any]] = {}
         self.preview_image: tk.PhotoImage | None = None
         self.current_preview_video_id: str | None = None
+        self.current_preview: StillPreview | None = None
+        self.position_variables: list[
+            tuple[tk.BooleanVar, tk.StringVar]
+        ] = []
 
         root.title("IDtracker Workflow Manager")
         root.geometry("1180x820")
@@ -84,14 +91,17 @@ class RemoteIntakeApp:
         self.discovery_tab = ttk.Frame(self.notebook)
         self.intake_tab = ttk.Frame(self.notebook)
         self.preview_tab = ttk.Frame(self.notebook)
+        self.targets_tab = ttk.Frame(self.notebook)
         self.notebook.add(self.browser_tab, text="Browse Firebird")
         self.notebook.add(self.discovery_tab, text="New files")
         self.notebook.add(self.intake_tab, text="Register videos")
         self.notebook.add(self.preview_tab, text="Still preview")
+        self.notebook.add(self.targets_tab, text="Occupied cells")
         self._build_browser()
         self._build_discovery()
         self._build_intake()
         self._build_preview()
+        self._build_targets()
 
     def _tree(
         self,
@@ -210,6 +220,140 @@ class RemoteIntakeApp:
             self.preview_tab, text="No verified still downloaded."
         )
         self.image_label.pack(fill="both", expand=True, padx=6, pady=6)
+
+    def _build_targets(self) -> None:
+        self.target_identity = tk.StringVar(
+            value="Generate a verified still before selecting cells."
+        )
+        ttk.Label(
+            self.targets_tab,
+            textvariable=self.target_identity,
+            wraplength=1100,
+        ).pack(anchor="w", padx=6, pady=6)
+        body = ttk.PanedWindow(self.targets_tab, orient="horizontal")
+        body.pack(fill="both", expand=True)
+        image_panel = ttk.Frame(body)
+        controls_panel = ttk.Frame(body)
+        body.add(image_panel, weight=3)
+        body.add(controls_panel, weight=2)
+        self.target_image_label = ttk.Label(
+            image_panel, text="No verified still loaded."
+        )
+        self.target_image_label.pack(fill="both", expand=True, padx=6, pady=6)
+
+        layout_controls = ttk.Frame(controls_panel)
+        layout_controls.pack(fill="x", padx=6, pady=4)
+        ttk.Label(layout_controls, text="Layout").pack(side="left")
+        self.target_layout = tk.StringVar(value="unknown")
+        ttk.Combobox(
+            layout_controls,
+            textvariable=self.target_layout,
+            values=("ba", "fight", "other", "unknown"),
+            state="readonly",
+            width=10,
+        ).pack(side="left", padx=5)
+        ttk.Button(
+            layout_controls,
+            text="Load positions",
+            command=self._load_layout_positions,
+        ).pack(side="left")
+        ttk.Label(layout_controls, text="Analysis type").pack(
+            side="left", padx=(14, 0)
+        )
+        self.target_analysis = tk.StringVar(value="unknown")
+        ttk.Combobox(
+            layout_controls,
+            textvariable=self.target_analysis,
+            values=("ba", "fight", "other", "unknown"),
+            state="readonly",
+            width=10,
+        ).pack(side="left", padx=5)
+
+        ttk.Label(
+            controls_panel,
+            text=(
+                "Check occupied positions and enter their authoritative cell "
+                "labels. Labels are intentionally not guessed."
+            ),
+            wraplength=440,
+        ).pack(anchor="w", padx=6)
+        self.position_frame = ttk.LabelFrame(
+            controls_panel, text="Preset positions"
+        )
+        self.position_frame.pack(fill="x", padx=6, pady=5)
+        self.manual_frame = ttk.LabelFrame(
+            controls_panel, text="Other/unknown cell labels"
+        )
+        self.manual_frame.pack(fill="x", padx=6, pady=5)
+        ttk.Label(
+            self.manual_frame,
+            text="One label per line or comma-separated:",
+        ).pack(anchor="w", padx=4)
+        self.manual_labels = tk.Text(
+            self.manual_frame, width=35, height=4
+        )
+        self.manual_labels.pack(fill="x", padx=4, pady=4)
+
+        action_row = ttk.Frame(controls_panel)
+        action_row.pack(fill="x", padx=6, pady=4)
+        ttk.Button(
+            action_row,
+            text="Refresh existing targets",
+            command=self._refresh_targets,
+        ).pack(side="left")
+        ttk.Button(
+            action_row,
+            text="Create selected targets on Firebird",
+            command=self._create_targets,
+        ).pack(side="left", padx=5)
+        ttk.Button(
+            action_row,
+            text="Export latest CSV",
+            command=self._export_targets,
+        ).pack(side="left")
+        self.target_result = tk.StringVar()
+        ttk.Label(
+            controls_panel,
+            textvariable=self.target_result,
+            wraplength=440,
+        ).pack(anchor="w", padx=6)
+        ttk.Label(
+            controls_panel, text="Existing targets for this video"
+        ).pack(anchor="w", padx=6, pady=(6, 0))
+        self.existing_targets_tree = self._tree(
+            controls_panel,
+            ("cell_label", "analysis_type", "status", "target_id"),
+            selectmode="browse",
+        )
+        self._load_layout_positions()
+
+    def _load_layout_positions(self) -> None:
+        for child in self.position_frame.winfo_children():
+            child.destroy()
+        self.position_variables.clear()
+        layout = self.target_layout.get()
+        count = layout_position_count(layout)
+        self.target_analysis.set(layout)
+        if count == 0:
+            ttk.Label(
+                self.position_frame,
+                text="Use the explicit manual-label field below.",
+            ).grid(row=0, column=0, padx=4, pady=4)
+            return
+        for index in range(count):
+            selected = tk.BooleanVar(value=False)
+            label = tk.StringVar()
+            self.position_variables.append((selected, label))
+            group_column = 0 if index < (count + 1) // 2 else 3
+            row = index if group_column == 0 else index - (count + 1) // 2
+            ttk.Checkbutton(
+                self.position_frame,
+                text=f"Position {index + 1:02d}",
+                variable=selected,
+            ).grid(row=row, column=group_column, sticky="w", padx=3, pady=1)
+            ttk.Entry(
+                self.position_frame, textvariable=label, width=10
+            ).grid(row=row, column=group_column + 1, padx=(0, 8), pady=1)
 
     def _load_profile(self) -> None:
         try:
@@ -458,7 +602,9 @@ class RemoteIntakeApp:
             image = image.subsample(factor, factor)
         self.preview_image = image
         self.current_preview_video_id = result.video_id
+        self.current_preview = result
         self.image_label.configure(image=image, text="")
+        self.target_image_label.configure(image=image, text="")
         self.authoritative_path.set(
             f"Video: {result.video_path}\n"
             f"Firebird still: {result.remote_still_path}\n"
@@ -467,6 +613,16 @@ class RemoteIntakeApp:
         )
         self.notebook.select(self.preview_tab)
         self.status.set("Verified still downloaded and displayed.")
+        selected_video = self._selected_registered_video()
+        self.target_layout.set(selected_video["video_type"])
+        self.target_analysis.set(selected_video["video_type"])
+        self._load_layout_positions()
+        self.target_identity.set(
+            f"Video: {result.video_path}\n"
+            f"Firebird still: {result.remote_still_path}\n"
+            f"Verified SHA-256: {result.still_sha256}"
+        )
+        self._refresh_targets()
 
     def _clear_cache(self) -> None:
         removed = self._run(
@@ -476,11 +632,118 @@ class RemoteIntakeApp:
         if removed is not None:
             self.preview_image = None
             self.current_preview_video_id = None
+            self.current_preview = None
             self.image_label.configure(
                 image="", text="No verified still downloaded."
             )
+            self.target_image_label.configure(
+                image="", text="No verified still loaded."
+            )
+            self.target_identity.set(
+                "Generate a verified still before selecting cells."
+            )
             self.status.set(
                 f"Removed {removed} cached file(s). Firebird was untouched."
+            )
+
+    def _require_preview(self) -> StillPreview:
+        if self.current_preview is None:
+            raise ValueError(
+                "Generate and display a verified still before selecting cells."
+            )
+        self.current_preview.verify_local_cache()
+        return self.current_preview
+
+    def _refresh_targets(self) -> None:
+        result = self._run(
+            "Loading existing targets from Firebird…",
+            lambda: self._require_service().list_targets(
+                self._require_preview().video_id
+            ),
+        )
+        if result is None:
+            return
+        self.existing_targets_tree.delete(
+            *self.existing_targets_tree.get_children()
+        )
+        for target in result:
+            self.existing_targets_tree.insert(
+                "",
+                "end",
+                values=(
+                    target["cell_label"],
+                    target["analysis_type"],
+                    target["target_status"],
+                    target["tracking_target_id"],
+                ),
+            )
+        self.target_result.set(
+            f"{len(result)} existing target(s) for this Firebird video."
+        )
+
+    def _target_labels(self) -> list[str]:
+        layout = self.target_layout.get()
+        if layout in {"ba", "fight"}:
+            return selected_position_labels(
+                [
+                    (selected.get(), label.get())
+                    for selected, label in self.position_variables
+                ]
+            )
+        raw = self.manual_labels.get("1.0", "end")
+        values = [
+            value.strip().upper()
+            for line in raw.splitlines()
+            for value in line.split(",")
+            if value.strip()
+        ]
+        if not values:
+            raise ValueError("enter at least one occupied cell label")
+        if len(values) != len(set(values)):
+            raise ValueError("occupied cell labels contain duplicates")
+        return values
+
+    def _create_targets(self) -> None:
+        try:
+            preview = self._require_preview()
+            labels = self._target_labels()
+        except ValueError as error:
+            messagebox.showerror("Occupied cells", str(error))
+            return
+        if not messagebox.askyesno(
+            "Create tracking targets",
+            "Create these targets on Firebird?\n\n"
+            f"Video: {preview.video_path}\n"
+            f"Analysis: {self.target_analysis.get()}\n"
+            f"Cells: {', '.join(labels)}",
+        ):
+            return
+        result = self._run(
+            "Creating duplicate-safe targets on Firebird…",
+            lambda: self._require_service().create_targets(
+                video_id=preview.video_id,
+                cell_labels=labels,
+                analysis_type=self.target_analysis.get(),
+            ),
+        )
+        if result is None:
+            return
+        self.target_result.set(
+            f"Created {len(result['created'])}; already existed "
+            f"{len(result['existing'])}. Latest CSV: "
+            f"{result['export_path']}"
+        )
+        self._refresh_targets()
+
+    def _export_targets(self) -> None:
+        result = self._run(
+            "Exporting latest tracking targets on Firebird…",
+            lambda: self._require_service().export_targets(),
+        )
+        if result is not None:
+            self.target_result.set(
+                f"Firebird export: {result['output_path']}\n"
+                f"SHA-256: {result['output_hash']}"
             )
 
 

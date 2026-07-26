@@ -293,6 +293,11 @@ Requirements:
 Goal: create tracking targets from displayed cached stills while keeping every
 authoritative mutation on Firebird.
 
+Implementation status: completed in Stage 5 after verification and commit.
+Preset position-to-label mappings remain intentionally undefined until the lab
+supplies an authoritative convention; selected positions require explicit
+labels.
+
 Deliverables:
 
 - In-app display of the verified cached still.

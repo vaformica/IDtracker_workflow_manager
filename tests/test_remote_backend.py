@@ -166,6 +166,22 @@ class RemoteBackendTest(unittest.TestCase):
         self.assertEqual(response["error"]["code"], "PROTOCOL_ERROR")
         self.assertFalse(self.registry_root.exists())
 
+    def test_target_request_cannot_supply_mac_cache_or_creator(self) -> None:
+        response = self._request(
+            "create_tracking_targets",
+            {
+                "video_id": "video_fake",
+                "cell_labels": ["B3"],
+                "analysis_type": "fight",
+                "local_cache_path": "/Users/person/cache/still.png",
+                "created_by": "pretend-user",
+            },
+        )
+
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error"]["code"], "PROTOCOL_ERROR")
+        self.assertFalse(self.registry_root.exists())
+
     def test_scan_lists_new_video_without_registering_it(self) -> None:
         video = self.video_root / "globus_upload.mp4"
         video.touch()
@@ -196,6 +212,81 @@ class RemoteBackendTest(unittest.TestCase):
             after_registration["data"]["discoveries"],
             [],
         )
+
+    def test_duplicate_safe_target_creation_exports_latest_csv(self) -> None:
+        video = self.video_root / "fight.mp4"
+        video.write_bytes(b"video")
+        registered = self._request(
+            "register_video",
+            {"video_path": str(video), "video_type": "fight"},
+        )["data"]
+        generated = self._request(
+            "generate_still", {"video_id": registered["video_id"]}
+        )
+        self.assertTrue(generated["ok"])
+
+        first = self._request(
+            "create_tracking_targets",
+            {
+                "video_id": registered["video_id"],
+                "cell_labels": ["B3", "A1"],
+                "analysis_type": "fight",
+            },
+        )
+        second = self._request(
+            "create_tracking_targets",
+            {
+                "video_id": registered["video_id"],
+                "cell_labels": ["b3", "A1"],
+                "analysis_type": "fight",
+            },
+        )
+        listed = self._request(
+            "list_tracking_targets",
+            {"video_id": registered["video_id"]},
+        )
+
+        self.assertTrue(first["ok"])
+        self.assertEqual(len(first["data"]["created"]), 2)
+        self.assertEqual(first["data"]["existing"], [])
+        self.assertEqual(second["data"]["created"], [])
+        self.assertEqual(len(second["data"]["existing"]), 2)
+        self.assertEqual(len(listed["data"]["targets"]), 2)
+        export_path = Path(first["data"]["export_path"])
+        self.assertEqual(
+            export_path.name, "tracking_targets_latest.csv"
+        )
+        self.assertTrue(export_path.is_file())
+        self.assertEqual(
+            hashlib.sha256(export_path.read_bytes()).hexdigest(),
+            first["data"]["export_hash"],
+        )
+        audit_rows = [
+            json.loads(line)
+            for line in (
+                self.registry_root / "logs" / "remote_mutations.jsonl"
+            ).read_text(encoding="utf-8").splitlines()
+        ]
+        target_audits = [
+            row
+            for row in audit_rows
+            if row["action"] == "create_tracking_targets"
+        ]
+        self.assertEqual(
+            target_audits[-1]["authenticated_user"],
+            "authenticated-lab-user",
+        )
+        Path(generated["data"]["still_png_path"]).write_bytes(b"tampered")
+        rejected = self._request(
+            "create_tracking_targets",
+            {
+                "video_id": registered["video_id"],
+                "cell_labels": ["C1"],
+                "analysis_type": "fight",
+            },
+        )
+        self.assertFalse(rejected["ok"])
+        self.assertIn("hash mismatch", rejected["error"]["message"])
 
     def test_protocol_version_mismatch_is_rejected(self) -> None:
         response = handle_request(
@@ -231,6 +322,45 @@ class RemoteBackendTest(unittest.TestCase):
             count = connection.execute("SELECT COUNT(*) FROM videos").fetchone()[0]
             integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
         self.assertEqual(count, 2)
+        self.assertEqual(integrity, "ok")
+
+    def test_concurrent_duplicate_target_requests_are_idempotent(self) -> None:
+        video = self.video_root / "fight.mp4"
+        video.write_bytes(b"video")
+        registered = self._request(
+            "register_video",
+            {"video_path": str(video), "video_type": "fight"},
+        )["data"]
+        self.assertTrue(
+            self._request(
+                "generate_still", {"video_id": registered["video_id"]}
+            )["ok"]
+        )
+
+        def create_same_target(_: int) -> dict:
+            return self._request(
+                "create_tracking_targets",
+                {
+                    "video_id": registered["video_id"],
+                    "cell_labels": ["B3"],
+                    "analysis_type": "fight",
+                },
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            responses = list(executor.map(create_same_target, range(2)))
+
+        self.assertTrue(all(response["ok"] for response in responses))
+        self.assertEqual(
+            sorted(len(response["data"]["created"]) for response in responses),
+            [0, 1],
+        )
+        with sqlite3.connect(self.config.database_path) as connection:
+            count = connection.execute(
+                "SELECT COUNT(*) FROM tracking_targets"
+            ).fetchone()[0]
+            integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
+        self.assertEqual(count, 1)
         self.assertEqual(integrity, "ok")
 
 

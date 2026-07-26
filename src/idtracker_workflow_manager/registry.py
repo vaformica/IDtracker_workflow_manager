@@ -6,6 +6,7 @@ import csv
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
+from typing import Any
 import uuid
 
 
@@ -436,6 +437,114 @@ def create_tracking_target(
 
     assert row is not None
     return row
+
+
+def create_tracking_targets_idempotent(
+    database_path: str | Path,
+    video_id: str,
+    cell_labels: list[str],
+    analysis_type: str,
+    *,
+    created_by: str,
+    target_source: str = "manual_cell_selection",
+    target_status: str = "TARGET_CREATED",
+) -> dict[str, list[dict[str, Any]]]:
+    """Create missing targets atomically and report pre-existing identities."""
+
+    normalized_cells = [
+        _normalized_cell_label(cell_label) for cell_label in cell_labels
+    ]
+    if not normalized_cells:
+        raise ValueError("cell_labels must not be empty")
+    if len(normalized_cells) != len(set(normalized_cells)):
+        raise ValueError("cell_labels contain duplicates after normalization")
+    normalized_analysis = _normalized_analysis_type(analysis_type)
+    if not video_id.strip():
+        raise ValueError("video_id must not be empty")
+    if not created_by.strip():
+        raise ValueError("created_by must not be empty")
+    if not target_source.strip():
+        raise ValueError("target_source must not be empty")
+    if not target_status.strip():
+        raise ValueError("target_status must not be empty")
+
+    timestamp = _utc_now()
+    created: list[dict[str, Any]] = []
+    existing: list[dict[str, Any]] = []
+    with connect_database(database_path) as connection:
+        video = connection.execute(
+            "SELECT video_path, video_filename FROM videos WHERE video_id = ?",
+            (video_id,),
+        ).fetchone()
+        if video is None:
+            raise ValueError(f"unknown video_id: {video_id}")
+        for cell_label in normalized_cells:
+            prior = connection.execute(
+                """
+                SELECT * FROM tracking_targets
+                WHERE video_id = ? AND cell_label = ? AND analysis_type = ?
+                """,
+                (video_id, cell_label, normalized_analysis),
+            ).fetchone()
+            if prior is not None:
+                existing.append(dict(prior))
+                continue
+            target_id = generate_tracking_target_id(
+                video_id, cell_label, normalized_analysis
+            )
+            connection.execute(
+                """
+                INSERT INTO tracking_targets (
+                    tracking_target_id, video_id, video_path, video_filename,
+                    cell_label, analysis_type, target_source, target_status,
+                    created_at, created_by, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    target_id,
+                    video_id,
+                    video["video_path"],
+                    video["video_filename"],
+                    cell_label,
+                    normalized_analysis,
+                    target_source.strip(),
+                    target_status.strip(),
+                    timestamp,
+                    created_by.strip(),
+                    timestamp,
+                ),
+            )
+            row = connection.execute(
+                """
+                SELECT * FROM tracking_targets
+                WHERE tracking_target_id = ?
+                """,
+                (target_id,),
+            ).fetchone()
+            assert row is not None
+            created.append(dict(row))
+    return {"created": created, "existing": existing}
+
+
+def list_tracking_targets(
+    database_path: str | Path,
+    *,
+    video_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """List current target rows, optionally limited to one registered video."""
+
+    query = "SELECT * FROM tracking_targets"
+    parameters: tuple[str, ...] = ()
+    if video_id is not None:
+        if not video_id.strip():
+            raise ValueError("video_id must not be empty")
+        query += " WHERE video_id = ?"
+        parameters = (video_id,)
+    query += " ORDER BY video_path, cell_label, analysis_type"
+    with connect_database(database_path) as connection:
+        rows = connection.execute(query, parameters).fetchall()
+    return [dict(row) for row in rows]
 
 
 def _export_query(

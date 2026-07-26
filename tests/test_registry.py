@@ -14,6 +14,7 @@ sys.path.insert(0, str(SRC_DIRECTORY))
 from idtracker_workflow_manager.registry import (
     DuplicateTrackingTargetError,
     create_tracking_target,
+    create_tracking_targets_idempotent,
     export_tracking_targets_csv,
     export_videos_csv,
     generate_tracking_target_id,
@@ -137,6 +138,49 @@ class RegistryTest(unittest.TestCase):
                 "video_missing",
                 "A1",
                 "ba",
+                created_by="tester",
+            )
+
+    def test_batch_target_creation_is_atomic_and_idempotent(self) -> None:
+        video = upsert_video(
+            self.database,
+            self.root / "fight.mp4",
+            video_type="fight",
+            created_by="tester",
+        )
+
+        first = create_tracking_targets_idempotent(
+            self.database,
+            video["video_id"],
+            ["b3", "A1"],
+            "fight",
+            created_by="tester",
+        )
+        second = create_tracking_targets_idempotent(
+            self.database,
+            video["video_id"],
+            ["B3", "A1"],
+            "fight",
+            created_by="another-user",
+        )
+
+        self.assertEqual(
+            {row["cell_label"] for row in first["created"]}, {"A1", "B3"}
+        )
+        self.assertEqual(first["existing"], [])
+        self.assertEqual(second["created"], [])
+        self.assertEqual(
+            {row["cell_label"] for row in second["existing"]}, {"A1", "B3"}
+        )
+        self.assertEqual(
+            {row["created_by"] for row in second["existing"]}, {"tester"}
+        )
+        with self.assertRaisesRegex(ValueError, "duplicates"):
+            create_tracking_targets_idempotent(
+                self.database,
+                video["video_id"],
+                ["b3", "B3"],
+                "fight",
                 created_by="tester",
             )
 
