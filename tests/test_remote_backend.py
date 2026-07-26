@@ -36,6 +36,7 @@ class RemoteBackendTest(unittest.TestCase):
                 "video_roots": [str(self.video_root)],
                 "ffmpeg_executable": "/fake/ffmpeg",
                 "minimum_file_age_seconds": 0,
+                "required_stable_scans": 1,
             }
         )
         self.backend = FirebirdBackend(

@@ -8,6 +8,7 @@
   ],
   "ffmpeg_executable": "ffmpeg",
   "minimum_file_age_seconds": 300,
+  "required_stable_scans": 2,
   "video_extensions": [
     ".avi",
     ".mkv",

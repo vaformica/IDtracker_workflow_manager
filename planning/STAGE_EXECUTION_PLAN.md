@@ -189,6 +189,8 @@ Deliverables:
 - Configured video and TOML discovery roots for daily/Globus uploads.
 - Remote scan/list actions that inventory new, changed, missing, and reappeared
   files without registering, attaching, or modifying them.
+- Repeated unchanged observations before new, changed, or reappeared files
+  become reviewable, including transfers that preserve old timestamps.
 - Append-only discovery events plus scan summaries; ignore hidden, symlink,
   partial-transfer, and too-new files.
 - Mac-side SSH command transport with timeouts and structured errors.

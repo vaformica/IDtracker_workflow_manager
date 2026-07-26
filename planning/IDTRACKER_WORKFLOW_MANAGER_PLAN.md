@@ -442,15 +442,19 @@ mtime_ns
 content_hash
 discovery_status
 availability_status
+stable_observation_count
+pending_status
+pending_event_type
 first_discovered_at
 last_seen_at
 registered_video_id
 ```
 
-`discovery_events` is append-only and records `DISCOVERED`, `CHANGED`,
-`MISSING`, and `REAPPEARED` events. TOMLs receive SHA-256 hashes. Large videos
-use path, size, and modification-time evidence during discovery and are not
-silently content-hashed in full.
+`discovery_events` is append-only and records first/change/reappearance
+observations plus confirmed `DISCOVERED`, `CHANGED`, `MISSING`, and
+`REAPPEARED` events. TOMLs receive SHA-256 hashes. Large videos use path, size,
+and modification-time evidence during discovery and are not silently
+content-hashed in full.
 
 `discovery_scan_issues` records the canonical path, reason, details, and scan
 for hidden files, symlinks, partial-transfer names, too-new/changing files,
@@ -458,9 +462,11 @@ unsafe paths, stat failures, and directory-scan failures.
 
 Ignore hidden files, symlinks, known partial-transfer suffixes, and files newer
 than a configured minimum age. This prevents an in-progress Globus transfer
-from being treated as ready. These files remain explicit scan issues rather
-than disappearing silently. Missing and changed files remain explicit review
-conditions.
+from being treated as ready. Also require repeated unchanged observations
+before a new, changed, or reappeared file becomes reviewable because transfer
+tools may preserve an old modification time. These files remain explicit scan
+issues or unstable inventory states rather than disappearing silently. Missing
+and changed files remain explicit review conditions.
 
 ### 7.4 `toml_versions`
 

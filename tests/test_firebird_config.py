@@ -55,6 +55,20 @@ class FirebirdConfigTest(unittest.TestCase):
                 }
             )
 
+    def test_stability_requires_a_positive_number_of_scans(self) -> None:
+        for invalid_value in (0, -1, True):
+            with self.subTest(invalid_value=invalid_value):
+                with self.assertRaisesRegex(
+                    ConfigurationError, "required_stable_scans"
+                ):
+                    FirebirdBackendConfig.from_mapping(
+                        {
+                            "registry_root": str(self.registry_root),
+                            "video_roots": [str(self.video_root)],
+                            "required_stable_scans": invalid_value,
+                        }
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

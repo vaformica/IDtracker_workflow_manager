@@ -47,6 +47,9 @@ CREATE TABLE IF NOT EXISTS file_discoveries (
     content_hash TEXT,
     discovery_status TEXT NOT NULL,
     availability_status TEXT NOT NULL,
+    stable_observation_count INTEGER NOT NULL DEFAULT 0,
+    pending_status TEXT,
+    pending_event_type TEXT,
     first_discovered_at TEXT NOT NULL,
     last_seen_at TEXT NOT NULL,
     registered_video_id TEXT,
@@ -99,6 +102,27 @@ def initialize_discovery_schema(database_path: str | Path) -> None:
                     f"ALTER TABLE discovery_scans "
                     f"ADD COLUMN {column_name} INTEGER NOT NULL DEFAULT 0"
                 )
+        discovery_columns = {
+            row["name"]
+            for row in connection.execute(
+                "PRAGMA table_info(file_discoveries)"
+            )
+        }
+        if "stable_observation_count" not in discovery_columns:
+            connection.execute(
+                "ALTER TABLE file_discoveries "
+                "ADD COLUMN stable_observation_count "
+                "INTEGER NOT NULL DEFAULT 1"
+            )
+        if "pending_status" not in discovery_columns:
+            connection.execute(
+                "ALTER TABLE file_discoveries ADD COLUMN pending_status TEXT"
+            )
+        if "pending_event_type" not in discovery_columns:
+            connection.execute(
+                "ALTER TABLE file_discoveries "
+                "ADD COLUMN pending_event_type TEXT"
+            )
 
 
 def _discovery_id(path: Path) -> str:
@@ -318,6 +342,8 @@ def scan_discovery_roots(
                     file_kind = _classify(canonical_path, config)
                     if file_kind is None:
                         continue
+                    if str(canonical_path) in seen_paths:
+                        continue
                     try:
                         stat = canonical_path.stat()
                     except OSError as error:
@@ -333,6 +359,13 @@ def scan_discovery_roots(
                         )
                         continue
                     seen_paths.add(str(canonical_path))
+                    existing = connection.execute(
+                        """
+                        SELECT * FROM file_discoveries
+                        WHERE canonical_path = ?
+                        """,
+                        (str(canonical_path),),
+                    ).fetchone()
                     if (
                         now_seconds - stat.st_mtime
                         < config.minimum_file_age_seconds
@@ -351,33 +384,76 @@ def scan_discovery_roots(
                             ),
                             observed_at=observed_at,
                         )
+                        if existing is not None:
+                            connection.execute(
+                                """
+                                UPDATE file_discoveries
+                                SET availability_status = 'UNSTABLE',
+                                    stable_observation_count = 0,
+                                    pending_status = COALESCE(
+                                        pending_status, discovery_status
+                                    ),
+                                    pending_event_type = COALESCE(
+                                        pending_event_type,
+                                        'STABILITY_CONFIRMED'
+                                    ),
+                                    last_seen_at = ?
+                                WHERE discovery_id = ?
+                                """,
+                                (observed_at, existing["discovery_id"]),
+                            )
                         continue
 
                     files_seen += 1
-                    content_hash = (
-                        _hash_small_file(canonical_path)
-                        if file_kind == "toml"
-                        else None
-                    )
-                    existing = connection.execute(
-                        """
-                        SELECT * FROM file_discoveries
-                        WHERE canonical_path = ?
-                        """,
-                        (str(canonical_path),),
-                    ).fetchone()
+                    content_hash = None
+                    if file_kind == "toml":
+                        try:
+                            content_hash = _hash_small_file(canonical_path)
+                            stat_after_hash = canonical_path.stat()
+                        except OSError as error:
+                            unstable_count += 1
+                            issue_count += 1
+                            _insert_issue(
+                                connection,
+                                scan_id=scan_id,
+                                canonical_path=str(canonical_path),
+                                issue_reason="FILE_CHANGED_DURING_SCAN",
+                                issue_detail=str(error),
+                                observed_at=observed_at,
+                            )
+                            continue
+                        if (
+                            stat_after_hash.st_size != stat.st_size
+                            or stat_after_hash.st_mtime_ns != stat.st_mtime_ns
+                        ):
+                            unstable_count += 1
+                            issue_count += 1
+                            _insert_issue(
+                                connection,
+                                scan_id=scan_id,
+                                canonical_path=str(canonical_path),
+                                issue_reason="FILE_CHANGED_DURING_SCAN",
+                                issue_detail=(
+                                    "size or modification time changed while "
+                                    "the file was hashed"
+                                ),
+                                observed_at=observed_at,
+                            )
+                            continue
                     if existing is None:
                         discovery_id = _discovery_id(canonical_path)
+                        is_stable = config.required_stable_scans == 1
                         connection.execute(
                             """
                             INSERT INTO file_discoveries (
                                 discovery_id, canonical_path, file_kind,
                                 size_bytes, mtime_ns, content_hash,
                                 discovery_status, availability_status,
+                                stable_observation_count, pending_status,
+                                pending_event_type,
                                 first_discovered_at, last_seen_at
                             )
-                            VALUES (?, ?, ?, ?, ?, ?, 'DISCOVERED', 'PRESENT',
-                                    ?, ?)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
                             """,
                             (
                                 discovery_id,
@@ -386,6 +462,10 @@ def scan_discovery_roots(
                                 stat.st_size,
                                 stat.st_mtime_ns,
                                 content_hash,
+                                "DISCOVERED" if is_stable else "PENDING",
+                                "PRESENT" if is_stable else "UNSTABLE",
+                                None if is_stable else "DISCOVERED",
+                                None if is_stable else "DISCOVERED",
                                 observed_at,
                                 observed_at,
                             ),
@@ -394,13 +474,20 @@ def scan_discovery_roots(
                             connection,
                             scan_id=scan_id,
                             discovery_id=discovery_id,
-                            event_type="DISCOVERED",
+                            event_type=(
+                                "DISCOVERED"
+                                if is_stable
+                                else "FIRST_OBSERVED"
+                            ),
                             observed_at=observed_at,
                             size_bytes=stat.st_size,
                             mtime_ns=stat.st_mtime_ns,
                             content_hash=content_hash,
                         )
-                        discovered_count += 1
+                        if is_stable:
+                            discovered_count += 1
+                        else:
+                            unstable_count += 1
                         continue
 
                     changed = (
@@ -408,49 +495,150 @@ def scan_discovery_roots(
                         or existing["mtime_ns"] != stat.st_mtime_ns
                         or existing["content_hash"] != content_hash
                     )
-                    discovery_status = (
-                        "CHANGED" if changed else existing["discovery_status"]
-                    )
-                    connection.execute(
-                        """
-                        UPDATE file_discoveries
-                        SET file_kind = ?, size_bytes = ?, mtime_ns = ?,
-                            content_hash = ?, discovery_status = ?,
-                            availability_status = 'PRESENT', last_seen_at = ?
-                        WHERE discovery_id = ?
-                        """,
-                        (
-                            file_kind,
-                            stat.st_size,
-                            stat.st_mtime_ns,
-                            content_hash,
-                            discovery_status,
-                            observed_at,
-                            existing["discovery_id"],
-                        ),
-                    )
                     if changed:
+                        is_stable = config.required_stable_scans == 1
+                        connection.execute(
+                            """
+                            UPDATE file_discoveries
+                            SET file_kind = ?, size_bytes = ?, mtime_ns = ?,
+                                content_hash = ?, discovery_status = ?,
+                                availability_status = ?,
+                                stable_observation_count = 1,
+                                pending_status = ?, pending_event_type = ?,
+                                last_seen_at = ?
+                            WHERE discovery_id = ?
+                            """,
+                            (
+                                file_kind,
+                                stat.st_size,
+                                stat.st_mtime_ns,
+                                content_hash,
+                                "CHANGED" if is_stable else "PENDING",
+                                "PRESENT" if is_stable else "UNSTABLE",
+                                None if is_stable else "CHANGED",
+                                None if is_stable else "CHANGED",
+                                observed_at,
+                                existing["discovery_id"],
+                            ),
+                        )
                         _insert_event(
                             connection,
                             scan_id=scan_id,
                             discovery_id=existing["discovery_id"],
-                            event_type="CHANGED",
+                            event_type=(
+                                "CHANGED"
+                                if is_stable
+                                else "CHANGE_OBSERVED"
+                            ),
                             observed_at=observed_at,
                             size_bytes=stat.st_size,
                             mtime_ns=stat.st_mtime_ns,
                             content_hash=content_hash,
                         )
-                        changed_count += 1
+                        if is_stable:
+                            changed_count += 1
+                        else:
+                            unstable_count += 1
                     elif existing["availability_status"] == "MISSING":
+                        pending_status = existing["discovery_status"]
+                        is_stable = config.required_stable_scans == 1
+                        connection.execute(
+                            """
+                            UPDATE file_discoveries
+                            SET availability_status = ?,
+                                stable_observation_count = 1,
+                                pending_status = ?, pending_event_type = ?,
+                                last_seen_at = ?
+                            WHERE discovery_id = ?
+                            """,
+                            (
+                                "PRESENT" if is_stable else "UNSTABLE",
+                                None if is_stable else pending_status,
+                                None if is_stable else "REAPPEARED",
+                                observed_at,
+                                existing["discovery_id"],
+                            ),
+                        )
                         _insert_event(
                             connection,
                             scan_id=scan_id,
                             discovery_id=existing["discovery_id"],
-                            event_type="REAPPEARED",
+                            event_type=(
+                                "REAPPEARED"
+                                if is_stable
+                                else "REAPPEARANCE_OBSERVED"
+                            ),
                             observed_at=observed_at,
                             size_bytes=stat.st_size,
                             mtime_ns=stat.st_mtime_ns,
                             content_hash=content_hash,
+                        )
+                        if not is_stable:
+                            unstable_count += 1
+                    elif existing["availability_status"] == "UNSTABLE":
+                        stable_count = (
+                            existing["stable_observation_count"] + 1
+                        )
+                        is_stable = (
+                            stable_count >= config.required_stable_scans
+                        )
+                        confirmed_status = (
+                            existing["pending_status"]
+                            or existing["discovery_status"]
+                        )
+                        connection.execute(
+                            """
+                            UPDATE file_discoveries
+                            SET stable_observation_count = ?,
+                                discovery_status = ?,
+                                availability_status = ?,
+                                pending_status = ?, pending_event_type = ?,
+                                last_seen_at = ?
+                            WHERE discovery_id = ?
+                            """,
+                            (
+                                stable_count,
+                                confirmed_status,
+                                "PRESENT" if is_stable else "UNSTABLE",
+                                None if is_stable else confirmed_status,
+                                (
+                                    None
+                                    if is_stable
+                                    else existing["pending_event_type"]
+                                ),
+                                observed_at,
+                                existing["discovery_id"],
+                            ),
+                        )
+                        if is_stable:
+                            event_type = (
+                                existing["pending_event_type"]
+                                or "STABILITY_CONFIRMED"
+                            )
+                            _insert_event(
+                                connection,
+                                scan_id=scan_id,
+                                discovery_id=existing["discovery_id"],
+                                event_type=event_type,
+                                observed_at=observed_at,
+                                size_bytes=stat.st_size,
+                                mtime_ns=stat.st_mtime_ns,
+                                content_hash=content_hash,
+                            )
+                            if confirmed_status == "DISCOVERED":
+                                discovered_count += 1
+                            elif confirmed_status == "CHANGED":
+                                changed_count += 1
+                        else:
+                            unstable_count += 1
+                    else:
+                        connection.execute(
+                            """
+                            UPDATE file_discoveries
+                            SET last_seen_at = ?
+                            WHERE discovery_id = ?
+                            """,
+                            (observed_at, existing["discovery_id"]),
                         )
 
             for error in walk_errors:

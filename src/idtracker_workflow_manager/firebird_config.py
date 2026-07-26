@@ -41,6 +41,7 @@ class FirebirdBackendConfig:
     ffmpeg_executable: str = "ffmpeg"
     video_extensions: tuple[str, ...] = DEFAULT_VIDEO_EXTENSIONS
     minimum_file_age_seconds: int = 300
+    required_stable_scans: int = 2
 
     @classmethod
     def from_mapping(cls, raw: dict[str, Any]) -> "FirebirdBackendConfig":
@@ -90,6 +91,15 @@ class FirebirdBackendConfig:
             raise ConfigurationError(
                 "minimum_file_age_seconds must be a non-negative integer"
             )
+        required_stable_scans = raw.get("required_stable_scans", 2)
+        if (
+            not isinstance(required_stable_scans, int)
+            or isinstance(required_stable_scans, bool)
+            or required_stable_scans < 1
+        ):
+            raise ConfigurationError(
+                "required_stable_scans must be a positive integer"
+            )
 
         return cls(
             registry_root=registry_root,
@@ -98,6 +108,7 @@ class FirebirdBackendConfig:
             ffmpeg_executable=ffmpeg,
             video_extensions=extensions,
             minimum_file_age_seconds=minimum_age,
+            required_stable_scans=required_stable_scans,
         )
 
     @classmethod

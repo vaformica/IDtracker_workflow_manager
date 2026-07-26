@@ -135,7 +135,8 @@ echo '{"protocol_version":1,"request_id":"check","action":"health","parameters":
 
 The backend configuration defines the authoritative registry root, allowed
 video roots, TOML discovery roots, ffmpeg executable, supported video
-extensions, and the minimum file age used to avoid in-progress transfers.
+extensions, the minimum file age, and the number of unchanged scans required
+before a file is considered stable.
 
 ### Daily and Globus discovery
 
@@ -145,6 +146,8 @@ extensions, and the minimum file age used to avoid in-progress transfers.
 - discovers `.toml` files only under configured TOML roots;
 - skips hidden files, symlinks, known partial-transfer suffixes, and files
   younger than `minimum_file_age_seconds`;
+- requires `required_stable_scans` unchanged observations before a new,
+  changed, or reappeared file becomes reviewable;
 - records scan summaries and append-only discovered/changed/missing/reappeared
   events;
 - records path-specific scan issues for partial names, too-new/changing files,
@@ -155,7 +158,8 @@ extensions, and the minimum file age used to avoid in-progress transfers.
 
 Registration marks a discovered video as registered. TOML discoveries remain
 unattached until the later TOML stage. This makes daily uploads visible without
-silently changing scientific workflow identity.
+silently changing scientific workflow identity. The repeated-observation check
+also protects against transfers that preserve an old modification timestamp.
 
 ## Mac SSH transport
 

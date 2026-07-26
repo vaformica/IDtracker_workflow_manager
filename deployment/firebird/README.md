@@ -26,7 +26,10 @@ Copy `backend.example.json` to a separate deployment-specific file and replace:
 Use only narrow roots the GUI is allowed to browse or scan. Roots may be added
 to both lists when a directory intentionally contains both videos and TOMLs.
 The default `minimum_file_age_seconds` is 300 so recently changing Globus files
-are not offered as candidates immediately.
+are not offered as candidates immediately. The default
+`required_stable_scans` is 2, so even a transfer that preserves an old
+modification time must be observed with the same size and timestamp in two
+separate scans before it is offered for review.
 
 ## Preview installation
 
