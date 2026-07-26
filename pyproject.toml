@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "idtracker-workflow-manager"
-version = "0.3.0"
+version = "0.4.0"
 description = "Auditable workflow management for beetle IDtracker data"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -13,6 +13,7 @@ dependencies = []
 [project.scripts]
 idtracker-firebird-backend = "idtracker_workflow_manager.remote_backend:main"
 idtracker-video-intake = "idtracker_workflow_manager.video_intake:main"
+idtracker-workflow-manager-mac = "idtracker_workflow_manager.mac_app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

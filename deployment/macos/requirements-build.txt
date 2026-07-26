@@ -1,0 +1,7 @@
+# Fully pinned build-only dependencies; not required on end-user Macs.
+altgraph==0.17.5
+macholib==1.16.4
+packaging==26.2
+pyinstaller==6.15.0
+pyinstaller-hooks-contrib==2026.6
+setuptools==57.4.0

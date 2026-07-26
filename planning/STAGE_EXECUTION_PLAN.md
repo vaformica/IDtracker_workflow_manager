@@ -246,6 +246,10 @@ Requirements:
 Goal: turn the remote foundation into an installable Mac application that can
 browse Firebird videos and display downloaded stills.
 
+Implementation status: completed in Stage 4 after verification and commit. The
+bundle is self-contained and ad-hoc signed, but is not Developer ID-signed or
+notarized and has not been installed on a lab Mac or connected to Firebird.
+
 Deliverables:
 
 - Installable Mac `.app` build, with signing/notarization requirements

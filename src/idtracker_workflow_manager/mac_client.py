@@ -1,0 +1,369 @@
+"""GUI-independent workflows for the SSH-only macOS client."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+import json
+import os
+from pathlib import Path
+import tempfile
+from typing import Any, Callable, Protocol
+
+from .remote_backend import BACKEND_NAME, PROTOCOL_VERSION
+from .ssh_transport import (
+    SSHClientConfig,
+    SSHTransport,
+    SSHTransportError,
+    download_verified_artifact,
+)
+
+
+VIDEO_TYPES = frozenset({"ba", "fight", "other", "unknown"})
+_CACHE_MARKER = ".idtracker-workflow-cache"
+
+
+class RequestTransport(Protocol):
+    """Small transport surface used by the client workflow."""
+
+    def request(
+        self,
+        action: str,
+        parameters: dict[str, Any] | None = None,
+    ) -> dict[str, Any]: ...
+
+
+@dataclass(frozen=True)
+class ConnectionProfile:
+    """Non-secret SSH settings saved by the first-run screen."""
+
+    host: str
+    remote_command: str
+    remote_config_path: str
+    user: str | None = None
+
+    def to_ssh_config(self) -> SSHClientConfig:
+        return SSHClientConfig(
+            host=self.host,
+            user=self.user or None,
+            remote_command=self.remote_command,
+            remote_config_path=self.remote_config_path,
+        )
+
+    @classmethod
+    def from_mapping(cls, value: object) -> "ConnectionProfile":
+        if not isinstance(value, dict):
+            raise ValueError("connection profile must be a JSON object")
+        allowed = {"host", "user", "remote_command", "remote_config_path"}
+        unexpected = set(value) - allowed
+        if unexpected:
+            raise ValueError(
+                "unexpected connection profile fields: "
+                + ", ".join(sorted(unexpected))
+            )
+        try:
+            profile = cls(
+                host=str(value["host"]).strip(),
+                user=(
+                    str(value["user"]).strip()
+                    if value.get("user") is not None
+                    else None
+                ),
+                remote_command=str(value["remote_command"]).strip(),
+                remote_config_path=str(value["remote_config_path"]).strip(),
+            )
+        except KeyError as error:
+            raise ValueError(
+                f"missing connection profile field: {error.args[0]}"
+            ) from error
+        profile.to_ssh_config()
+        return profile
+
+
+class ConnectionProfileStore:
+    """Atomic storage for non-secret first-run connection settings."""
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path).expanduser()
+
+    def load(self) -> ConnectionProfile | None:
+        if not self.path.is_file():
+            return None
+        try:
+            value = json.loads(self.path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as error:
+            raise ValueError(
+                f"connection profile is not valid JSON: {self.path}"
+            ) from error
+        return ConnectionProfile.from_mapping(value)
+
+    def save(self, profile: ConnectionProfile) -> None:
+        profile.to_ssh_config()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=f".{self.path.name}.",
+            dir=self.path.parent,
+            text=True,
+        )
+        temporary_path = Path(temporary_name)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+                json.dump(asdict(profile), output, indent=2, sort_keys=True)
+                output.write("\n")
+            os.chmod(temporary_path, 0o600)
+            temporary_path.replace(self.path)
+        finally:
+            if temporary_path.exists():
+                temporary_path.unlink()
+
+
+class DisposableStillCache:
+    """App-owned cache that cannot delete authoritative Firebird artifacts."""
+
+    def __init__(self, directory: str | Path) -> None:
+        self.directory = Path(directory).expanduser().resolve(strict=False)
+
+    @property
+    def marker_path(self) -> Path:
+        return self.directory / _CACHE_MARKER
+
+    def initialize(self) -> None:
+        self.directory.mkdir(parents=True, exist_ok=True)
+        if self.marker_path.is_file():
+            return
+        if any(self.directory.iterdir()):
+            raise ValueError(
+                "refusing to initialize a non-empty unmarked cache directory"
+            )
+        self.marker_path.write_text(
+            "Disposable IDtracker still cache. Safe to clear.\n",
+            encoding="utf-8",
+        )
+
+    def clear(self) -> int:
+        if not self.directory.exists():
+            self.initialize()
+            return 0
+        if not self.directory.is_dir() or not self.marker_path.is_file():
+            raise ValueError(
+                "refusing to clear a directory not initialized as the "
+                "IDtracker still cache"
+            )
+        removed = 0
+        for child in self.directory.iterdir():
+            if child == self.marker_path:
+                continue
+            if child.is_symlink() or child.is_file():
+                child.unlink()
+                removed += 1
+            else:
+                raise ValueError(
+                    f"refusing to remove unexpected cache directory: {child}"
+                )
+        return removed
+
+    def remove_cached_artifact(
+        self, remote_path: str, expected_sha256: str
+    ) -> None:
+        self.initialize()
+        candidate = self.directory / (
+            f"{expected_sha256.lower()}__{Path(remote_path).name}"
+        )
+        if candidate.parent != self.directory:
+            raise ValueError("unsafe cache artifact path")
+        if candidate.is_symlink() or candidate.is_file():
+            candidate.unlink()
+
+
+@dataclass(frozen=True)
+class VideoRegistration:
+    """One explicit remote video/type assignment."""
+
+    video_path: str
+    video_type: str
+
+    def __post_init__(self) -> None:
+        if not self.video_path.startswith("/"):
+            raise ValueError("video_path must be an absolute Firebird path")
+        if self.video_type not in VIDEO_TYPES:
+            raise ValueError(
+                "video_type must be ba, fight, other, or unknown"
+            )
+
+
+class BatchRegistrationError(RuntimeError):
+    """A batch stopped after a remote error, retaining confirmed results."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        completed: list[dict[str, Any]],
+        failed: VideoRegistration,
+    ) -> None:
+        super().__init__(message)
+        self.completed = completed
+        self.failed = failed
+
+
+@dataclass(frozen=True)
+class StillPreview:
+    """A verified local preview tied to authoritative Firebird identity."""
+
+    video_id: str
+    video_path: str
+    remote_still_path: str
+    still_sha256: str
+    frame_number: int
+    local_cache_path: Path
+
+
+class RemoteIntakeService:
+    """Stage 4 remote intake workflow with no direct Firebird file access."""
+
+    def __init__(
+        self,
+        transport: RequestTransport,
+        *,
+        ssh_config: SSHClientConfig,
+        cache: DisposableStillCache,
+        downloader: Callable[..., Path] = download_verified_artifact,
+    ) -> None:
+        self.transport = transport
+        self.ssh_config = ssh_config
+        self.cache = cache
+        self.downloader = downloader
+
+    @classmethod
+    def from_profile(
+        cls,
+        profile: ConnectionProfile,
+        *,
+        cache_directory: str | Path,
+    ) -> "RemoteIntakeService":
+        ssh_config = profile.to_ssh_config()
+        return cls(
+            SSHTransport(ssh_config),
+            ssh_config=ssh_config,
+            cache=DisposableStillCache(cache_directory),
+        )
+
+    def check_connection(self) -> dict[str, Any]:
+        health = self.transport.request("health")
+        if health.get("backend") != BACKEND_NAME:
+            raise SSHTransportError("unexpected Firebird backend identity")
+        if health.get("protocol_version") != PROTOCOL_VERSION:
+            raise SSHTransportError("Firebird protocol version mismatch")
+        if not isinstance(health.get("authenticated_user"), str):
+            raise SSHTransportError(
+                "Firebird did not report an authenticated user"
+            )
+        if not isinstance(health.get("video_roots"), list):
+            raise SSHTransportError("Firebird did not report video roots")
+        return health
+
+    def browse(self, remote_path: str | None = None) -> dict[str, Any]:
+        parameters = {} if remote_path is None else {"remote_path": remote_path}
+        return self.transport.request("list_directory", parameters)
+
+    def list_discovery_queues(self) -> dict[str, list[dict[str, Any]]]:
+        videos = self.transport.request(
+            "list_discoveries", {"file_kind": "video"}
+        ).get("discoveries")
+        tomls = self.transport.request(
+            "list_discoveries", {"file_kind": "toml"}
+        ).get("discoveries")
+        if not isinstance(videos, list) or not isinstance(tomls, list):
+            raise SSHTransportError("invalid discovery queue response")
+        return {"videos": videos, "tomls": tomls}
+
+    def scan_and_list(self) -> dict[str, Any]:
+        scan = self.transport.request("scan_files")
+        queues = self.list_discovery_queues()
+        return {"scan": scan, **queues}
+
+    def register_videos(
+        self, registrations: list[VideoRegistration]
+    ) -> list[dict[str, Any]]:
+        if not registrations:
+            raise ValueError("select at least one video to register")
+        paths = [item.video_path for item in registrations]
+        if len(paths) != len(set(paths)):
+            raise ValueError("the registration batch contains duplicate paths")
+        completed: list[dict[str, Any]] = []
+        for registration in registrations:
+            try:
+                result = self.transport.request(
+                    "register_video",
+                    {
+                        "video_path": registration.video_path,
+                        "video_type": registration.video_type,
+                    },
+                )
+            except SSHTransportError as error:
+                raise BatchRegistrationError(
+                    str(error),
+                    completed=completed,
+                    failed=registration,
+                ) from error
+            completed.append(result)
+        return completed
+
+    def prepare_still(
+        self, video_id: str, *, force_refresh: bool = False
+    ) -> StillPreview:
+        result = self.transport.request(
+            "generate_still", {"video_id": video_id}
+        )
+        required = {
+            "video_id": str,
+            "video_path": str,
+            "still_png_path": str,
+            "still_hash": str,
+            "still_frame_number": int,
+        }
+        for field, expected_type in required.items():
+            if not isinstance(result.get(field), expected_type):
+                raise SSHTransportError(
+                    f"Firebird still response has invalid {field}"
+                )
+        if result.get("still_generation_status") != "SUCCESS":
+            raise SSHTransportError("Firebird did not generate a usable still")
+        self.cache.initialize()
+        if force_refresh:
+            self.cache.remove_cached_artifact(
+                result["still_png_path"], result["still_hash"]
+            )
+        local_path = self.downloader(
+            self.ssh_config,
+            remote_path=result["still_png_path"],
+            expected_sha256=result["still_hash"],
+            cache_directory=self.cache.directory,
+        )
+        return StillPreview(
+            video_id=result["video_id"],
+            video_path=result["video_path"],
+            remote_still_path=result["still_png_path"],
+            still_sha256=result["still_hash"],
+            frame_number=result["still_frame_number"],
+            local_cache_path=local_path,
+        )
+
+
+def default_profile_path() -> Path:
+    return (
+        Path.home()
+        / "Library"
+        / "Application Support"
+        / "IDtracker Workflow Manager"
+        / "connection.json"
+    )
+
+
+def default_cache_directory() -> Path:
+    return (
+        Path.home()
+        / "Library"
+        / "Caches"
+        / "IDtracker Workflow Manager"
+        / "stills"
+    )

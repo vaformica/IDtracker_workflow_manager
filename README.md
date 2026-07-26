@@ -10,15 +10,16 @@ folders as the source of truth. The central unit will be a stable
 
 ## Current status
 
-Stage 3 implements the SSH-only Firebird foundation. It provides a versioned
-JSON backend CLI, canonical Firebird-path safeguards, authenticated-user
-provenance, serialized registry access, server-side still hashing, a Mac SSH
-transport, verified artifact caching, and auditable discovery scans for new or
-changed videos and TOMLs.
+Stage 4 adds the installable, SSH-only Mac remote-intake application to the
+Stage 3 Firebird foundation. It provides first-run connection configuration,
+server-approved browsing, separate video/TOML discovery queues, explicit
+multi-video labeling and registration, remote still generation, verified
+downloads, image display, and a guarded disposable cache.
 
 The Stage 2 GUI remains a local development prototype. Do **not** use it to
-register shared lab data because it opens SQLite and videos locally. No Stage 3
-code has been installed on Firebird and no real lab data have been written.
+register shared lab data because it opens SQLite and videos locally. No shared
+backend or Mac app has been installed, no real Firebird connection has been
+tested, and no real lab data have been written.
 
 Implementation must proceed one stage at a time according to
 [`planning/STAGE_EXECUTION_PLAN.md`](planning/STAGE_EXECUTION_PLAN.md). The
@@ -51,9 +52,10 @@ standalone prototype is the scientifically preferred post-processing code.
 - Python 3.10 or newer
 - `make` (optional; the underlying test command can be run directly)
 
-The Stage 3 Python package has no third-party runtime dependencies. Still
-generation in the local prototype requires an external `ffmpeg` executable
-available on `PATH`. In the planned shared deployment, ffmpeg runs on Firebird.
+The Stage 4 Python package has no third-party runtime dependencies. The Mac app
+requires Tkinter plus the system `ssh` and `scp` commands. Still generation in
+the local prototype requires an external `ffmpeg` executable available on
+`PATH`. In the planned shared deployment, ffmpeg runs on Firebird.
 
 ## Planned shared deployment
 
@@ -70,8 +72,8 @@ still PNGs into a disposable local cache, and display them for cell selection.
 Target creation and every authoritative database mutation will run on
 Firebird. Mac cache paths will never become registry identity.
 
-The next implementation unit is **Stage 4: Installable Mac Remote Intake And
-Still Viewer**.
+The next implementation unit is **Stage 5: Occupied Cell Selection And Remote
+Target Creation**.
 
 ## Setup
 
@@ -172,8 +174,33 @@ remote Unix account rather than accepting a typed operator name.
 checks its SHA-256 digest, and places it in a disposable local cache. Hash
 mismatches remove the partial download.
 
-Stage 3 provides this transport as a tested Python API. The installable Mac GUI
-that uses it is Stage 4.
+## Mac remote-intake application
+
+Launch from an editable installation:
+
+```bash
+idtracker-workflow-manager-mac
+```
+
+On first run, enter the Firebird SSH host or alias, personal SSH username,
+absolute backend command, and absolute backend configuration path. **Test and
+save** must succeed before browsing or intake is enabled. The saved profile
+contains no password or private key.
+
+The app can browse only paths returned by the backend, scan configured roots,
+show separate unregistered-video and unattached-TOML queues, label and register
+multiple videos, generate stills on Firebird, and display hash-verified cached
+PNGs. Clearing the marked Mac cache never sends a delete action to Firebird.
+
+Build the self-contained app bundle with:
+
+```bash
+python3 deployment/macos/build_app.py
+```
+
+See [`deployment/macos/README.md`](deployment/macos/README.md) for installation,
+runtime requirements, signing, and notarization. Local builds are only ad-hoc
+signed; they are not Developer ID-signed or notarized.
 
 ## Firebird deployment bundle
 
