@@ -332,6 +332,10 @@ Requirements:
 Goal: attach segmentation-app TOMLs to known tracking targets without requiring
 the segmentation app to know about the workflow manager.
 
+Implementation status: completed in Stage 6 after verification and commit.
+Suggestions are ranked evidence only; the Mac user must explicitly confirm the
+target before the Firebird backend creates an authoritative version.
+
 Deliverables:
 
 - Mac TOML file/folder upload through SSH and/or remote Firebird TOML browsing.
@@ -372,6 +376,9 @@ Deliverables:
 - Read-only recursive scanner for Firebird roots.
 - Discover videos, TOMLs, `run_metadata.json`, `session.json`, trajectories.
 - Draft targets from old TOMLs.
+- Ingest trusted transfer sidecars or Globus manifests when available.
+- Reconcile against registry provenance/checksums and report possible
+  moves/duplicates for review.
 - Orphan session report.
 - Human identity review report.
 - No silent guessing.
@@ -387,13 +394,16 @@ Requirements:
 1. Execute read-only scanning on Firebird for administrator-approved roots.
 2. Discover videos, TOMLs, run_metadata.json, session.json, and supported trajectory files.
 3. Use existing metadata and sidecars when available.
-4. Use filename parsing only as draft evidence.
-5. Create draft targets only when identity is clear; otherwise write identity-review rows.
-6. Add orphan session tracking for sessions that cannot be attached to a target.
-7. Export orphan_sessions.csv and toml_identity_review_needed.csv.
-8. Add tests using local fixture directories and fake SSH.
-9. Do not launch IDtracker.
-10. Commit the result.
+4. Ingest trusted Globus/transfer manifests with stable source IDs or supplied checksums when available.
+5. Reconcile paths against registry provenance and hashes; report possible moves or duplicates instead of merging automatically.
+6. Never use filename, size, creation time, or modification time alone as authoritative identity.
+7. Use filename parsing only as draft evidence.
+8. Create draft targets only when identity is clear; otherwise write identity-review rows.
+9. Add orphan session tracking for sessions that cannot be attached to a target.
+10. Export orphan_sessions.csv and toml_identity_review_needed.csv.
+11. Add tests using local fixture directories and fake SSH.
+12. Do not launch IDtracker.
+13. Commit the result.
 ```
 
 ## Stage 8: IDtracker Run Manager

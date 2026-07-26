@@ -141,6 +141,14 @@ class FirebirdBackendConfig:
         return self.registry_root / "exports"
 
     @property
+    def toml_registry_directory(self) -> Path:
+        return self.registry_root / "tomls" / "active"
+
+    @property
+    def toml_upload_directory(self) -> Path:
+        return self.registry_root / "uploads" / "tomls"
+
+    @property
     def lock_path(self) -> Path:
         return self.registry_root / "locks" / "registry.lock"
 

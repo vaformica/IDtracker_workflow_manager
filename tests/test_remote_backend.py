@@ -29,11 +29,14 @@ class RemoteBackendTest(unittest.TestCase):
         self.root = Path(self.temporary_directory.name).resolve()
         self.video_root = self.root / "videos"
         self.video_root.mkdir()
+        self.toml_root = self.root / "tomls"
+        self.toml_root.mkdir()
         self.registry_root = self.root / "registry"
         self.config = FirebirdBackendConfig.from_mapping(
             {
                 "registry_root": str(self.registry_root),
                 "video_roots": [str(self.video_root)],
+                "toml_roots": [str(self.toml_root)],
                 "ffmpeg_executable": "/fake/ffmpeg",
                 "minimum_file_age_seconds": 0,
                 "required_stable_scans": 1,
@@ -299,6 +302,95 @@ class RemoteBackendTest(unittest.TestCase):
         )
         self.assertFalse(response["ok"])
         self.assertEqual(response["error"]["code"], "PROTOCOL_ERROR")
+
+    def test_remote_toml_inspection_and_manual_attachment(self) -> None:
+        video = self.video_root / "fight.mp4"
+        video.write_bytes(b"video")
+        registered = self._request(
+            "register_video",
+            {"video_path": str(video), "video_type": "fight"},
+        )["data"]
+        self.assertTrue(
+            self._request(
+                "generate_still", {"video_id": registered["video_id"]}
+            )["ok"]
+        )
+        target = self._request(
+            "create_tracking_targets",
+            {
+                "video_id": registered["video_id"],
+                "cell_labels": ["B3"],
+                "analysis_type": "fight",
+            },
+        )["data"]["created"][0]
+        source = self.toml_root / "settings_B3.toml"
+        source.write_text(
+            f'video_path = "{video}"\nthreshold = 10\n',
+            encoding="utf-8",
+        )
+        scanned = self._request("scan_files", {})
+
+        inspected = self._request(
+            "inspect_toml", {"toml_path": str(source)}
+        )
+        attached = self._request(
+            "attach_toml",
+            {
+                "toml_path": str(source),
+                "tracking_target_id": target["tracking_target_id"],
+            },
+        )
+        versions = self._request(
+            "list_toml_versions",
+            {"tracking_target_id": target["tracking_target_id"]},
+        )
+
+        self.assertTrue(inspected["ok"])
+        self.assertTrue(scanned["ok"])
+        self.assertEqual(
+            inspected["data"]["suggestions"][0]["match_confidence"],
+            "EXACT_VIDEO_PATH",
+        )
+        self.assertTrue(attached["ok"])
+        self.assertEqual(attached["data"]["status"], "IMPORTED")
+        version = attached["data"]["toml_version"]
+        self.assertTrue(Path(version["toml_registry_path"]).is_file())
+        self.assertTrue(Path(version["sidecar_metadata_path"]).is_file())
+        self.assertEqual(len(versions["data"]["toml_versions"]), 1)
+        self.assertEqual(
+            source.read_text(encoding="utf-8").splitlines()[-1],
+            "threshold = 10",
+        )
+        remaining_tomls = self._request(
+            "list_discoveries", {"file_kind": "toml"}
+        )
+        self.assertEqual(remaining_tomls["data"]["discoveries"], [])
+
+    def test_prepared_upload_is_user_scoped_and_hash_verified(self) -> None:
+        prepared = self._request(
+            "prepare_toml_upload", {"filename": "settings B3.toml"}
+        )
+        self.assertTrue(prepared["ok"])
+        upload_path = Path(prepared["data"]["remote_upload_path"])
+        self.assertTrue(
+            upload_path.is_relative_to(
+                self.config.toml_upload_directory
+                / "authenticated-lab-user"
+            )
+        )
+        upload_path.write_text("threshold = 10\n", encoding="utf-8")
+        inspected = self._request(
+            "inspect_toml", {"toml_path": str(upload_path)}
+        )
+        self.assertTrue(inspected["ok"])
+        self.assertEqual(
+            inspected["data"]["toml_hash"],
+            hashlib.sha256(upload_path.read_bytes()).hexdigest(),
+        )
+        rejected = self._request(
+            "prepare_toml_upload", {"filename": "../escape.toml"}
+        )
+        self.assertFalse(rejected["ok"])
 
     def test_concurrent_remote_registrations_are_serialized_and_valid(self) -> None:
         videos = [

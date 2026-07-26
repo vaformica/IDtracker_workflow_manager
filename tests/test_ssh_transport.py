@@ -19,6 +19,7 @@ from idtracker_workflow_manager.ssh_transport import (
     SSHTransportError,
     build_ssh_request_command,
     download_verified_artifact,
+    upload_toml_file,
 )
 
 
@@ -138,6 +139,43 @@ class SSHTransportTest(unittest.TestCase):
                     runner=fake_scp,
                 )
             self.assertEqual(list(cache.iterdir()), [])
+
+    def test_toml_upload_uses_prepared_remote_path(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            source = Path(temporary_directory) / "settings.toml"
+            source.write_text("threshold = 10\n", encoding="utf-8")
+            observed: list[str] = []
+
+            def fake_scp(
+                command: list[str], **_: object
+            ) -> subprocess.CompletedProcess[str]:
+                observed.extend(command)
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            remote_path = upload_toml_file(
+                self.config,
+                local_path=source,
+                remote_path="/shared/uploads/upload_1__settings.toml",
+                runner=fake_scp,
+            )
+
+        self.assertEqual(
+            remote_path, "/shared/uploads/upload_1__settings.toml"
+        )
+        uploaded_source = next(
+            Path(value)
+            for value in observed
+            if value.endswith("settings.toml")
+            and not value.startswith("lab-user@")
+        )
+        self.assertEqual(uploaded_source.resolve(), source.resolve())
+        self.assertTrue(
+            any(
+                value.startswith("lab-user@firebird:")
+                and "upload_1__settings.toml" in value
+                for value in observed
+            )
+        )
 
 
 if __name__ == "__main__":

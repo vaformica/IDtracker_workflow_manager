@@ -10,15 +10,18 @@ folders as the source of truth. The central unit will be a stable
 
 ## Current status
 
-Stage 5 adds occupied-cell selection and remote tracking-target creation to the
-installable, SSH-only Stage 4 Mac application. It provides explicit 20-position
-BA and 12-position fight layouts, manual other/unknown labels, existing-target
-display, duplicate-safe remote creation, and a current Firebird CSV export.
+Stage 6 adds conservative TOML intake to the installable SSH-only Mac
+application. Users can upload local TOML files or folders, select discovered
+TOMLs already on Firebird, inspect ranked identity evidence, and explicitly
+attach a TOML to one tracking target. Firebird preserves the original, creates
+a versioned authoritative copy and metadata sidecar, and records history in
+SQLite.
 
 The Stage 2 GUI remains a local development prototype. Do **not** use it to
 register shared lab data because it opens SQLite and videos locally. No shared
-backend or Mac app has been installed, no real Firebird connection has been
-tested, and no real lab data have been written.
+backend or Mac app has been installed and no real lab data have been written.
+The placeholder-command test established that SSH reached Firebird, but the
+real backend is not deployed yet.
 
 Implementation must proceed one stage at a time according to
 [`planning/STAGE_EXECUTION_PLAN.md`](planning/STAGE_EXECUTION_PLAN.md). The
@@ -51,7 +54,7 @@ standalone prototype is the scientifically preferred post-processing code.
 - Python 3.10 or newer
 - `make` (optional; the underlying test command can be run directly)
 
-The Stage 5 Python package has no third-party runtime dependencies. The Mac app
+The Stage 6 Python package has no third-party runtime dependencies. The Mac app
 requires Tkinter plus the system `ssh` and `scp` commands. Still generation in
 the local prototype requires an external `ffmpeg` executable available on
 `PATH`. In the planned shared deployment, ffmpeg runs on Firebird.
@@ -71,7 +74,8 @@ still PNGs into a disposable local cache, and display them for cell selection.
 Target creation and every authoritative database mutation will run on
 Firebird. Mac cache paths will never become registry identity.
 
-The next implementation unit is **Stage 6: TOML Import And Manual Attach**.
+The next implementation unit is **Stage 7: Existing Data Import And Orphan
+Discovery**.
 
 ## Setup
 
@@ -102,7 +106,8 @@ The test suite covers package import, schemas, canonical paths, video upserts,
 stable IDs, duplicate-safe target creation, discovery scans/events, serialized
 access, the JSON protocol, authenticated provenance, remote browsing, ffmpeg
 fallback, still hashes, SSH request validation, verified cache downloads,
-layout validation, and remote target exports.
+layout validation, remote target exports, TOML hashing and upload, conservative
+matching, immutable registry copies, metadata sidecars, and version history.
 
 ## Firebird backend CLI
 
@@ -113,7 +118,7 @@ idtracker-firebird-backend
 ```
 
 It reads one versioned JSON request from standard input and writes one JSON
-response. Supported actions through Stage 5 are:
+response. Supported actions through Stage 6 are:
 
 - `health`
 - `list_directory`
@@ -127,6 +132,10 @@ response. Supported actions through Stage 5 are:
 - `list_tracking_targets`
 - `create_tracking_targets`
 - `export_tracking_targets`
+- `prepare_toml_upload`
+- `inspect_toml`
+- `attach_toml`
+- `list_toml_versions`
 
 Example using a local test configuration:
 
@@ -146,6 +155,8 @@ before a file is considered stable.
 
 `scan_files` recursively inventories approved Firebird roots. It:
 
+- treats a canonical path absent from SQLite as new inventory regardless of
+  creation or modification date;
 - discovers supported videos only under configured video roots;
 - discovers `.toml` files only under configured TOML roots;
 - skips hidden files, symlinks, known partial-transfer suffixes, and files
@@ -160,10 +171,16 @@ before a file is considered stable.
 - reports candidates without registering videos, attaching TOMLs, or creating
   targets.
 
-Registration marks a discovered video as registered. TOML discoveries remain
-unattached until the later TOML stage. This makes daily uploads visible without
-silently changing scientific workflow identity. The repeated-observation check
-also protects against transfers that preserve an old modification timestamp.
+Registration marks a discovered video as registered. A TOML discovery remains
+unattached until a user inspects and explicitly attaches it. This makes daily
+uploads visible without silently changing scientific workflow identity. The
+repeated-observation check also protects against transfers that preserve an old
+modification timestamp.
+
+Names, sizes, and timestamps are discovery evidence—not authoritative video
+identity—and never cause files to be silently merged. Stage 7 will add optional
+trusted transfer-sidecar/Globus-manifest reconciliation and explicit review of
+possible moves or duplicates.
 
 ## Mac SSH transport
 
@@ -175,6 +192,10 @@ remote Unix account rather than accepting a typed operator name.
 `download_verified_artifact()` downloads a server-returned still with `scp`,
 checks its SHA-256 digest, and places it in a disposable local cache. Hash
 mismatches remove the partial download.
+
+Local TOML uploads use a backend-prepared, user-scoped Firebird path. The Mac
+then asks Firebird to hash the received file and compares that digest to the
+local source before enabling attachment.
 
 ## Mac remote-intake application
 
@@ -210,6 +231,30 @@ The Mac rechecks its cached still hash and Firebird independently rechecks the
 authoritative still hash before target creation. Target requests contain only
 the stable `video_id`, explicit labels, and analysis type—never the Mac cache
 path.
+
+The **Attach TOMLs** tab accepts one or more local files, recursively finds
+visible regular TOMLs in a selected local folder without following symlinks, or
+uses the unattached TOML discovery queue on Firebird. Inspection ranks possible
+targets by:
+
+1. exact adjacent-sidecar `tracking_target_id`;
+2. exact registered video path inside the TOML;
+3. exact registered video filename inside the TOML;
+4. full stable target token in the TOML filename;
+5. cell-label token in the TOML filename.
+
+These are suggestions, never attachment decisions. Filename evidence is
+explicitly labeled as fallback evidence, and the user may instead select any
+registered target manually. Every attachment requires a confirmation dialog.
+
+The backend recomputes the evidence and hash, copies the TOML to
+`tomls/active/<tracking_target_id>/` under the authoritative registry root,
+writes an adjacent `.metadata.json` sidecar, and records a new row in
+`toml_versions`. Importing the same hash for the same target is idempotent;
+changed TOMLs become sequential versions and prior versions remain preserved.
+The original local or Firebird TOML is never modified or removed. Schema fields
+reserve future template/automatic-generation provenance, but Stage 6 does not
+generate TOMLs or launch IDtracker.
 
 Build the self-contained app archive from the isolated build environment with:
 

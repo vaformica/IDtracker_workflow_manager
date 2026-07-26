@@ -9,16 +9,19 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import shutil
 import sqlite3
 import subprocess
 import sys
 from typing import Any, Callable
+import uuid
 
 from .discovery import (
     initialize_discovery_schema,
     list_discoveries,
     mark_video_discovery_registered,
+    mark_toml_discovery_attached,
     scan_discovery_roots,
 )
 from .firebird_config import ConfigurationError, FirebirdBackendConfig
@@ -35,10 +38,18 @@ from .registry import (
     upsert_video,
 )
 from .stills import StillGenerationError, generate_still_png
+from .toml_workflow import (
+    import_toml_version,
+    initialize_toml_schema,
+    list_toml_versions,
+    sha256_path,
+    suggest_target_matches,
+)
 
 
 PROTOCOL_VERSION = 1
 BACKEND_NAME = "idtracker-workflow-firebird"
+_SAFE_FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 class ProtocolError(ValueError):
@@ -521,6 +532,160 @@ class FirebirdBackend:
             "output_hash": output_hash,
         }
 
+    def _user_upload_directory(self, authenticated_user: str) -> Path:
+        safe_user = _SAFE_FILENAME.sub("_", authenticated_user).strip("._")
+        if not safe_user:
+            raise ValueError("authenticated username is unsafe for upload path")
+        return self.config.toml_upload_directory / safe_user
+
+    def _canonical_toml_source(
+        self, path: str, *, authenticated_user: str
+    ) -> Path:
+        candidate = Path(path)
+        if not candidate.is_absolute():
+            raise ConfigurationError("TOML path must be absolute")
+        if candidate.is_symlink():
+            raise ConfigurationError("TOML source must not be a symlink")
+        candidate = candidate.resolve(strict=True)
+        allowed_roots = (
+            *self.config.toml_roots,
+            self._user_upload_directory(authenticated_user),
+        )
+        if not any(candidate.is_relative_to(root) for root in allowed_roots):
+            raise ConfigurationError(
+                "TOML path is outside configured roots and the user's upload "
+                "directory"
+            )
+        if candidate.suffix.lower() != ".toml" or not candidate.is_file():
+            raise ConfigurationError("TOML source must be a regular .toml file")
+        return candidate
+
+    def prepare_toml_upload(self, *, filename: str) -> dict[str, Any]:
+        basename = Path(filename).name
+        if basename != filename or not basename.lower().endswith(".toml"):
+            raise ValueError("filename must be one .toml basename")
+        sanitized = _SAFE_FILENAME.sub("_", basename).strip("._")
+        if not sanitized or not sanitized.lower().endswith(".toml"):
+            raise ValueError("filename is unsafe after normalization")
+        authenticated_user = self.user_provider()
+        with self._lock():
+            upload_directory = self._user_upload_directory(authenticated_user)
+            upload_directory.mkdir(parents=True, exist_ok=True)
+            remote_path = upload_directory / (
+                f"upload_{uuid.uuid4().hex}__{sanitized}"
+            )
+            self._audit(
+                action="prepare_toml_upload",
+                details={
+                    "original_filename": basename,
+                    "remote_upload_path": str(remote_path),
+                },
+                authenticated_user=authenticated_user,
+            )
+        return {"remote_upload_path": str(remote_path)}
+
+    def inspect_toml(self, *, toml_path: str) -> dict[str, Any]:
+        authenticated_user = self.user_provider()
+        with self._lock():
+            initialize_database(self.config.database_path)
+            initialize_toml_schema(self.config.database_path)
+            source = self._canonical_toml_source(
+                toml_path, authenticated_user=authenticated_user
+            )
+            source_hash = sha256_path(source)
+            suggestions = suggest_target_matches(
+                self.config.database_path, source
+            )
+        return {
+            "toml_path": str(source),
+            "toml_hash": source_hash,
+            "suggestions": suggestions,
+        }
+
+    def attach_toml(
+        self, *, toml_path: str, tracking_target_id: str
+    ) -> dict[str, Any]:
+        authenticated_user = self.user_provider()
+        with self._lock():
+            initialize_database(self.config.database_path)
+            initialize_toml_schema(self.config.database_path)
+            source = self._canonical_toml_source(
+                toml_path, authenticated_user=authenticated_user
+            )
+            suggestions = suggest_target_matches(
+                self.config.database_path, source
+            )
+            selected_suggestion = next(
+                (
+                    suggestion
+                    for suggestion in suggestions
+                    if suggestion["tracking_target_id"]
+                    == tracking_target_id
+                ),
+                None,
+            )
+            if selected_suggestion is None:
+                match_confidence = "MANUAL"
+                match_evidence = (
+                    "user manually selected target; no ranked evidence matched"
+                )
+            else:
+                match_confidence = selected_suggestion["match_confidence"]
+                match_evidence = selected_suggestion["match_evidence"]
+            upload_root = self._user_upload_directory(authenticated_user)
+            import_method = (
+                "mac_ssh_upload"
+                if source.is_relative_to(upload_root)
+                else "remote_firebird_selection"
+            )
+            result = import_toml_version(
+                self.config.database_path,
+                source_path=source,
+                registry_directory=self.config.toml_registry_directory,
+                tracking_target_id=tracking_target_id,
+                created_by=authenticated_user,
+                import_method=import_method,
+                match_confidence=match_confidence,
+                match_evidence=match_evidence,
+            )
+            version = result["toml_version"]
+            mark_toml_discovery_attached(
+                self.config.database_path,
+                canonical_path=source,
+                toml_version_id=version["toml_version_id"],
+            )
+            self._audit(
+                action="attach_toml",
+                details={
+                    "status": result["status"],
+                    "tracking_target_id": tracking_target_id,
+                    "toml_version_id": version["toml_version_id"],
+                    "toml_hash": version["toml_hash"],
+                    "original_toml_path": str(source),
+                    "toml_registry_path": version["toml_registry_path"],
+                    "sidecar_metadata_path": version[
+                        "sidecar_metadata_path"
+                    ],
+                    "match_confidence": match_confidence,
+                    "match_evidence": match_evidence,
+                },
+                authenticated_user=authenticated_user,
+            )
+        return result
+
+    def list_tomls(
+        self, *, tracking_target_id: str | None = None
+    ) -> dict[str, Any]:
+        if not self.config.database_path.is_file():
+            return {"toml_versions": []}
+        with self._lock():
+            initialize_toml_schema(self.config.database_path)
+            rows = list_toml_versions(
+                self.config.database_path,
+                tracking_target_id=tracking_target_id,
+            )
+        return {"toml_versions": rows}
+
     def dispatch(self, action: str, parameters: dict[str, Any]) -> dict[str, Any]:
         if action == "health":
             self._require_parameters(action, parameters, allowed=frozenset())
@@ -618,6 +783,57 @@ class FirebirdBackend:
         if action == "export_tracking_targets":
             self._require_parameters(action, parameters, allowed=frozenset())
             return self.export_targets()
+        if action == "prepare_toml_upload":
+            self._require_parameters(
+                action,
+                parameters,
+                allowed=frozenset({"filename"}),
+                required=frozenset({"filename"}),
+            )
+            if not isinstance(parameters["filename"], str):
+                raise ProtocolError("filename must be a string")
+            return self.prepare_toml_upload(filename=parameters["filename"])
+        if action == "inspect_toml":
+            self._require_parameters(
+                action,
+                parameters,
+                allowed=frozenset({"toml_path"}),
+                required=frozenset({"toml_path"}),
+            )
+            if not isinstance(parameters["toml_path"], str):
+                raise ProtocolError("toml_path must be a string")
+            return self.inspect_toml(toml_path=parameters["toml_path"])
+        if action == "attach_toml":
+            self._require_parameters(
+                action,
+                parameters,
+                allowed=frozenset(
+                    {"toml_path", "tracking_target_id"}
+                ),
+                required=frozenset(
+                    {"toml_path", "tracking_target_id"}
+                ),
+            )
+            if not isinstance(parameters["toml_path"], str):
+                raise ProtocolError("toml_path must be a string")
+            if not isinstance(parameters["tracking_target_id"], str):
+                raise ProtocolError("tracking_target_id must be a string")
+            return self.attach_toml(
+                toml_path=parameters["toml_path"],
+                tracking_target_id=parameters["tracking_target_id"],
+            )
+        if action == "list_toml_versions":
+            self._require_parameters(
+                action,
+                parameters,
+                allowed=frozenset({"tracking_target_id"}),
+            )
+            target_id = parameters.get("tracking_target_id")
+            if target_id is not None and not isinstance(target_id, str):
+                raise ProtocolError(
+                    "tracking_target_id must be a string or null"
+                )
+            return self.list_tomls(tracking_target_id=target_id)
         raise ProtocolError(f"unsupported action: {action}")
 
     @staticmethod

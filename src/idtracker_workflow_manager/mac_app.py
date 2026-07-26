@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 from typing import Any
 
 from .mac_client import (
@@ -17,6 +17,7 @@ from .mac_client import (
     VideoRegistration,
     default_cache_directory,
     default_profile_path,
+    find_local_tomls,
     layout_position_count,
     selected_position_labels,
 )
@@ -41,6 +42,8 @@ class RemoteIntakeApp:
         self.preview_image: tk.PhotoImage | None = None
         self.current_preview_video_id: str | None = None
         self.current_preview: StillPreview | None = None
+        self.toml_sources: dict[str, dict[str, Any]] = {}
+        self.current_toml_inspection: dict[str, Any] | None = None
         self.position_variables: list[
             tuple[tk.BooleanVar, tk.StringVar]
         ] = []
@@ -92,16 +95,19 @@ class RemoteIntakeApp:
         self.intake_tab = ttk.Frame(self.notebook)
         self.preview_tab = ttk.Frame(self.notebook)
         self.targets_tab = ttk.Frame(self.notebook)
+        self.toml_tab = ttk.Frame(self.notebook)
         self.notebook.add(self.browser_tab, text="Browse Firebird")
         self.notebook.add(self.discovery_tab, text="New files")
         self.notebook.add(self.intake_tab, text="Register videos")
         self.notebook.add(self.preview_tab, text="Still preview")
         self.notebook.add(self.targets_tab, text="Occupied cells")
+        self.notebook.add(self.toml_tab, text="Attach TOMLs")
         self._build_browser()
         self._build_discovery()
         self._build_intake()
         self._build_preview()
         self._build_targets()
+        self._build_tomls()
 
     def _tree(
         self,
@@ -326,6 +332,78 @@ class RemoteIntakeApp:
             selectmode="browse",
         )
         self._load_layout_positions()
+
+    def _build_tomls(self) -> None:
+        controls = ttk.Frame(self.toml_tab)
+        controls.pack(fill="x", padx=6, pady=5)
+        ttk.Button(
+            controls, text="Upload TOML files…", command=self._upload_toml_files
+        ).pack(side="left")
+        ttk.Button(
+            controls, text="Upload TOML folder…", command=self._upload_toml_folder
+        ).pack(side="left", padx=5)
+        ttk.Button(
+            controls,
+            text="Refresh remote TOML queue",
+            command=self._refresh_remote_tomls,
+        ).pack(side="left")
+        ttk.Button(
+            controls, text="Inspect selected", command=self._inspect_selected_toml
+        ).pack(side="left", padx=5)
+        ttk.Label(
+            self.toml_tab,
+            text=(
+                "Sources awaiting explicit attachment. Uploads are "
+                "hash-verified; raw sources are not modified."
+            ),
+        ).pack(anchor="w", padx=6)
+        self.toml_source_tree = self._tree(
+            self.toml_tab,
+            ("source", "sha256", "top_evidence", "firebird_path"),
+            selectmode="browse",
+        )
+        self.toml_source_tree.bind(
+            "<<TreeviewSelect>>", lambda _: self._toml_source_changed()
+        )
+
+        lower = ttk.PanedWindow(self.toml_tab, orient="horizontal")
+        lower.pack(fill="both", expand=True, padx=6, pady=4)
+        suggestions_panel = ttk.LabelFrame(
+            lower, text="Ranked match suggestions"
+        )
+        targets_panel = ttk.LabelFrame(
+            lower, text="All targets for manual attachment"
+        )
+        lower.add(suggestions_panel, weight=1)
+        lower.add(targets_panel, weight=1)
+        self.toml_suggestion_tree = self._tree(
+            suggestions_panel,
+            ("confidence", "cell", "analysis", "video", "target_id"),
+            selectmode="browse",
+        )
+        ttk.Button(
+            suggestions_panel,
+            text="Attach to selected suggestion…",
+            command=lambda: self._attach_selected_toml(manual=False),
+        ).pack(anchor="w", padx=6, pady=(0, 5))
+        self.toml_target_tree = self._tree(
+            targets_panel,
+            ("cell", "analysis", "video", "target_id"),
+            selectmode="browse",
+        )
+        ttk.Button(
+            targets_panel,
+            text="Manually attach to selected target…",
+            command=lambda: self._attach_selected_toml(manual=True),
+        ).pack(anchor="w", padx=6, pady=(0, 5))
+        self.toml_result = tk.StringVar(
+            value="Select and inspect a TOML. No automatic attachment occurs."
+        )
+        ttk.Label(
+            self.toml_tab,
+            textvariable=self.toml_result,
+            wraplength=1100,
+        ).pack(anchor="w", padx=6, pady=4)
 
     def _load_layout_positions(self) -> None:
         for child in self.position_frame.winfo_children():
@@ -745,6 +823,240 @@ class RemoteIntakeApp:
                 f"Firebird export: {result['output_path']}\n"
                 f"SHA-256: {result['output_hash']}"
             )
+
+    def _add_toml_inspection(
+        self, inspection: dict[str, Any], *, source_kind: str
+    ) -> None:
+        top = (
+            inspection["suggestions"][0]["match_confidence"]
+            if inspection["suggestions"]
+            else "MANUAL_REVIEW"
+        )
+        item = self.toml_source_tree.insert(
+            "",
+            "end",
+            values=(
+                source_kind,
+                inspection["toml_hash"],
+                top,
+                inspection["toml_path"],
+            ),
+        )
+        self.toml_sources[item] = inspection
+
+    def _upload_paths(self, paths: list[Path]) -> None:
+        if not paths:
+            return
+        try:
+            service = self._require_service()
+        except RuntimeError as error:
+            messagebox.showerror("TOML upload", str(error))
+            return
+        successes = 0
+        failures: list[str] = []
+        for path in paths:
+            self.status.set(f"Uploading and verifying {path.name}…")
+            self.root.update_idletasks()
+            try:
+                inspection = service.upload_local_toml(path)
+            except Exception as error:
+                failures.append(f"{path.name}: {error}")
+                continue
+            self._add_toml_inspection(
+                inspection, source_kind="Mac SSH upload"
+            )
+            successes += 1
+        self.toml_result.set(
+            f"Uploaded and verified {successes} TOML(s); "
+            f"{len(failures)} failed."
+        )
+        if failures:
+            messagebox.showerror(
+                "Some TOMLs were not uploaded", "\n".join(failures)
+            )
+
+    def _upload_toml_files(self) -> None:
+        filenames = filedialog.askopenfilenames(
+            title="Select TOML files",
+            filetypes=(("TOML files", "*.toml"),),
+        )
+        self._upload_paths([Path(filename) for filename in filenames])
+
+    def _upload_toml_folder(self) -> None:
+        directory = filedialog.askdirectory(title="Select TOML folder")
+        if not directory:
+            return
+        try:
+            paths = find_local_tomls(directory)
+        except ValueError as error:
+            messagebox.showerror("TOML folder", str(error))
+            return
+        if not paths:
+            messagebox.showinfo(
+                "TOML folder", "No visible regular .toml files were found."
+            )
+            return
+        self._upload_paths(paths)
+
+    def _refresh_remote_tomls(self) -> None:
+        result = self._run(
+            "Loading unattached Firebird TOMLs…",
+            lambda: self._require_service().list_discovery_queues(),
+        )
+        if result is None:
+            return
+        for item in list(self.toml_sources):
+            values = self.toml_source_tree.item(item, "values")
+            if values and values[0] == "Firebird discovery":
+                self.toml_source_tree.delete(item)
+                del self.toml_sources[item]
+        for row in result["tomls"]:
+            inspection = {
+                "toml_path": row["canonical_path"],
+                "toml_hash": row.get("content_hash") or "",
+                "suggestions": [],
+            }
+            self._add_toml_inspection(
+                inspection, source_kind="Firebird discovery"
+            )
+        self.toml_result.set(
+            f"{len(result['tomls'])} unattached Firebird TOML(s). "
+            "Select one and inspect it."
+        )
+
+    def _selected_toml_source(self) -> tuple[str, dict[str, Any]]:
+        selection = self.toml_source_tree.selection()
+        if len(selection) != 1:
+            raise ValueError("select one TOML source")
+        return selection[0], self.toml_sources[selection[0]]
+
+    def _toml_source_changed(self) -> None:
+        self.current_toml_inspection = None
+        self.toml_suggestion_tree.delete(
+            *self.toml_suggestion_tree.get_children()
+        )
+        self.toml_target_tree.delete(*self.toml_target_tree.get_children())
+        self.toml_result.set(
+            "Selection changed. Inspect this TOML before attaching it."
+        )
+
+    def _inspect_selected_toml(self) -> None:
+        try:
+            item, source = self._selected_toml_source()
+        except ValueError as error:
+            messagebox.showerror("TOML inspection", str(error))
+            return
+        inspection = self._run(
+            "Inspecting TOML evidence on Firebird…",
+            lambda: self._require_service().inspect_remote_toml(
+                source["toml_path"]
+            ),
+        )
+        if inspection is None:
+            return
+        self.toml_sources[item] = inspection
+        self.toml_source_tree.item(
+            item,
+            values=(
+                self.toml_source_tree.item(item, "values")[0],
+                inspection["toml_hash"],
+                (
+                    inspection["suggestions"][0]["match_confidence"]
+                    if inspection["suggestions"]
+                    else "MANUAL_REVIEW"
+                ),
+                inspection["toml_path"],
+            ),
+        )
+        self.current_toml_inspection = inspection
+        self.toml_suggestion_tree.delete(
+            *self.toml_suggestion_tree.get_children()
+        )
+        for suggestion in inspection["suggestions"]:
+            self.toml_suggestion_tree.insert(
+                "",
+                "end",
+                values=(
+                    suggestion["match_confidence"],
+                    suggestion["cell_label"],
+                    suggestion["analysis_type"],
+                    suggestion["video_filename"],
+                    suggestion["tracking_target_id"],
+                ),
+            )
+        targets = self._run(
+            "Loading targets for manual attachment…",
+            lambda: self._require_service().list_all_targets(),
+        )
+        if targets is None:
+            return
+        self.toml_target_tree.delete(*self.toml_target_tree.get_children())
+        for target in targets:
+            self.toml_target_tree.insert(
+                "",
+                "end",
+                values=(
+                    target["cell_label"],
+                    target["analysis_type"],
+                    target["video_filename"],
+                    target["tracking_target_id"],
+                ),
+            )
+        self.toml_result.set(
+            f"Inspection found {len(inspection['suggestions'])} suggestion(s). "
+            "Select and explicitly confirm one, or select a manual target."
+        )
+
+    def _attach_selected_toml(self, *, manual: bool) -> None:
+        if self.current_toml_inspection is None:
+            messagebox.showerror("TOML attachment", "Inspect a TOML first.")
+            return
+        tree = self.toml_target_tree if manual else self.toml_suggestion_tree
+        selection = tree.selection()
+        if len(selection) != 1:
+            messagebox.showerror(
+                "TOML attachment",
+                "Select one target from the appropriate list.",
+            )
+            return
+        values = tree.item(selection[0], "values")
+        target_id = str(values[-1])
+        evidence = "manual selection" if manual else str(values[0])
+        if not messagebox.askyesno(
+            "Attach TOML version",
+            "Create a new TOML version on Firebird?\n\n"
+            f"Source: {self.current_toml_inspection['toml_path']}\n"
+            f"SHA-256: {self.current_toml_inspection['toml_hash']}\n"
+            f"Target: {target_id}\n"
+            f"Selection: {evidence}",
+        ):
+            return
+        result = self._run(
+            "Copying and attaching TOML on Firebird…",
+            lambda: self._require_service().attach_toml(
+                toml_path=self.current_toml_inspection["toml_path"],
+                tracking_target_id=target_id,
+            ),
+        )
+        if result is None:
+            return
+        version = result["toml_version"]
+        source_selection = self.toml_source_tree.selection()
+        if len(source_selection) == 1:
+            source_item = source_selection[0]
+            self.toml_source_tree.delete(source_item)
+            self.toml_sources.pop(source_item, None)
+        self.current_toml_inspection = None
+        self.toml_suggestion_tree.delete(
+            *self.toml_suggestion_tree.get_children()
+        )
+        self.toml_target_tree.delete(*self.toml_target_tree.get_children())
+        self._refresh_remote_tomls()
+        self.toml_result.set(
+            f"{result['status']}: TOML v{version['toml_version_number']} "
+            f"for {target_id}\nRegistry copy: "
+            f"{version['toml_registry_path']}"
+        )
 
 
 def main(argv: list[str] | None = None) -> int:

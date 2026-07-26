@@ -456,6 +456,12 @@ observations plus confirmed `DISCOVERED`, `CHANGED`, `MISSING`, and
 and modification-time evidence during discovery and are not silently
 content-hashed in full.
 
+A path absent from `file_discoveries` is new inventory regardless of its
+creation or modification timestamp. Timestamps are stability evidence only;
+they are not scientific identity. A filename match alone must never suppress a
+discovery or merge it with a registered video because independent recordings
+can share filenames and files can be renamed or moved.
+
 `discovery_scan_issues` records the canonical path, reason, details, and scan
 for hidden files, symlinks, partial-transfer names, too-new/changing files,
 unsafe paths, stat failures, and directory-scan failures.
@@ -467,6 +473,12 @@ before a new, changed, or reappeared file becomes reviewable because transfer
 tools may preserve an old modification time. These files remain explicit scan
 issues or unstable inventory states rather than disappearing silently. Missing
 and changed files remain explicit review conditions.
+
+For existing-data reconciliation, prefer a trusted transfer sidecar or Globus
+manifest containing a stable source identifier and supplied checksum. When no
+trusted manifest exists, compare registry provenance and hashes where practical
+and report possible moves or duplicates for human review. Do not infer that two
+large videos are identical from name, size, or timestamp alone.
 
 ### 7.4 `toml_versions`
 

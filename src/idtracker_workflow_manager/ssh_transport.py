@@ -179,7 +179,11 @@ def download_verified_artifact(
     normalized_hash = expected_sha256.strip().lower()
     if not _SHA256_PATTERN.fullmatch(normalized_hash):
         raise ValueError("expected_sha256 must be a SHA-256 hex digest")
-    if not remote_path.startswith("/") or "\n" in remote_path or "\r" in remote_path:
+    if (
+        not remote_path.startswith("/")
+        or "\n" in remote_path
+        or "\r" in remote_path
+    ):
         raise ValueError("remote_path must be an absolute path without newlines")
 
     cache = Path(cache_directory).expanduser()
@@ -239,3 +243,53 @@ def download_verified_artifact(
     finally:
         if temporary_path.exists():
             temporary_path.unlink()
+
+
+def upload_toml_file(
+    config: SSHClientConfig,
+    *,
+    local_path: str | Path,
+    remote_path: str,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> str:
+    """Upload one regular TOML to a backend-prepared Firebird path."""
+
+    source_input = Path(local_path).expanduser()
+    if source_input.is_symlink():
+        raise ValueError("local_path must not be a symlink")
+    source = source_input.resolve(strict=True)
+    if source.suffix.lower() != ".toml" or not source.is_file():
+        raise ValueError("local_path must be a regular .toml file")
+    if (
+        not remote_path.startswith("/")
+        or "\n" in remote_path
+        or "\r" in remote_path
+    ):
+        raise ValueError("remote_path must be an absolute path without newlines")
+    destination = f"{config.destination}:{shlex.quote(remote_path)}"
+    command = [
+        "scp",
+        "-q",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        f"ConnectTimeout={config.connect_timeout_seconds}",
+        str(source),
+        destination,
+    ]
+    try:
+        completed = runner(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=config.request_timeout_seconds,
+        )
+    except FileNotFoundError as error:
+        raise SSHTransportError("system scp executable was not found") from error
+    except subprocess.TimeoutExpired as error:
+        raise SSHTransportError("TOML upload timed out") from error
+    if completed.returncode != 0:
+        detail = completed.stderr.strip() or "unknown scp error"
+        raise SSHTransportError(f"TOML upload failed: {detail}")
+    return remote_path

@@ -16,6 +16,7 @@ from .ssh_transport import (
     SSHTransport,
     SSHTransportError,
     download_verified_artifact,
+    upload_toml_file,
 )
 
 
@@ -243,11 +244,13 @@ class RemoteIntakeService:
         ssh_config: SSHClientConfig,
         cache: DisposableStillCache,
         downloader: Callable[..., Path] = download_verified_artifact,
+        uploader: Callable[..., str] = upload_toml_file,
     ) -> None:
         self.transport = transport
         self.ssh_config = ssh_config
         self.cache = cache
         self.downloader = downloader
+        self.uploader = uploader
 
     @classmethod
     def from_profile(
@@ -414,6 +417,81 @@ class RemoteIntakeService:
     def export_targets(self) -> dict[str, Any]:
         return self.transport.request("export_tracking_targets")
 
+    def list_all_targets(self) -> list[dict[str, Any]]:
+        targets = self.transport.request("list_tracking_targets").get(
+            "targets"
+        )
+        if not isinstance(targets, list):
+            raise SSHTransportError("invalid tracking-target response")
+        return targets
+
+    def inspect_remote_toml(self, toml_path: str) -> dict[str, Any]:
+        result = self.transport.request(
+            "inspect_toml", {"toml_path": toml_path}
+        )
+        if not isinstance(result.get("toml_hash"), str) or not isinstance(
+            result.get("suggestions"), list
+        ):
+            raise SSHTransportError("invalid TOML inspection response")
+        return result
+
+    def upload_local_toml(self, local_path: str | Path) -> dict[str, Any]:
+        source_input = Path(local_path).expanduser()
+        if source_input.is_symlink():
+            raise ValueError("select one regular .toml file, not a symlink")
+        source = source_input.resolve(strict=True)
+        if source.suffix.lower() != ".toml" or not source.is_file():
+            raise ValueError("select one regular .toml file")
+        local_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+        prepared = self.transport.request(
+            "prepare_toml_upload", {"filename": source.name}
+        )
+        remote_path = prepared.get("remote_upload_path")
+        if not isinstance(remote_path, str):
+            raise SSHTransportError("invalid TOML upload preparation response")
+        self.uploader(
+            self.ssh_config,
+            local_path=source,
+            remote_path=remote_path,
+        )
+        inspected = self.inspect_remote_toml(remote_path)
+        if inspected["toml_hash"] != local_hash:
+            raise SSHTransportError(
+                "uploaded TOML hash does not match the local source"
+            )
+        return inspected
+
+    def attach_toml(
+        self, *, toml_path: str, tracking_target_id: str
+    ) -> dict[str, Any]:
+        result = self.transport.request(
+            "attach_toml",
+            {
+                "toml_path": toml_path,
+                "tracking_target_id": tracking_target_id,
+            },
+        )
+        if result.get("status") not in {"IMPORTED", "ALREADY_IMPORTED"}:
+            raise SSHTransportError("invalid TOML attachment response")
+        if not isinstance(result.get("toml_version"), dict):
+            raise SSHTransportError("TOML attachment omitted version metadata")
+        return result
+
+    def list_toml_versions(
+        self, tracking_target_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        parameters = (
+            {}
+            if tracking_target_id is None
+            else {"tracking_target_id": tracking_target_id}
+        )
+        versions = self.transport.request(
+            "list_toml_versions", parameters
+        ).get("toml_versions")
+        if not isinstance(versions, list):
+            raise SSHTransportError("invalid TOML-version response")
+        return versions
+
 
 def layout_position_count(layout: str) -> int:
     """Return the planned number of visible positions for a known layout."""
@@ -446,6 +524,34 @@ def selected_position_labels(
     if len(labels) != len(set(labels)):
         raise ValueError("occupied cell labels contain duplicates")
     return labels
+
+
+def find_local_tomls(directory: str | Path) -> list[Path]:
+    """Find regular visible TOMLs without following directory symlinks."""
+
+    root = Path(directory).expanduser().resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("TOML folder must be a directory")
+    results: list[Path] = []
+    for directory_path, directory_names, filenames in os.walk(
+        root, followlinks=False
+    ):
+        directory_names[:] = [
+            name
+            for name in directory_names
+            if not name.startswith(".")
+            and not (Path(directory_path) / name).is_symlink()
+        ]
+        for filename in filenames:
+            candidate = Path(directory_path) / filename
+            if (
+                not filename.startswith(".")
+                and candidate.suffix.lower() == ".toml"
+                and candidate.is_file()
+                and not candidate.is_symlink()
+            ):
+                results.append(candidate.resolve(strict=True))
+    return sorted(results)
 
 
 def default_profile_path() -> Path:

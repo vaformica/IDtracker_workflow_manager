@@ -18,6 +18,7 @@ from idtracker_workflow_manager.mac_client import (
     DisposableStillCache,
     RemoteIntakeService,
     VideoRegistration,
+    find_local_tomls,
     layout_position_count,
     selected_position_labels,
 )
@@ -35,6 +36,7 @@ class FakeTransport:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict]] = []
         self.fail_path: str | None = None
+        self.uploaded_hash: str | None = None
 
     def request(self, action: str, parameters: dict | None = None) -> dict:
         parameters = parameters or {}
@@ -122,6 +124,38 @@ class FakeTransport:
                 ),
                 "output_hash": "a" * 64,
             }
+        if action == "prepare_toml_upload":
+            return {
+                "remote_upload_path": (
+                    "/firebird/uploads/upload_1__"
+                    + parameters["filename"]
+                )
+            }
+        if action == "inspect_toml":
+            return {
+                "toml_path": parameters["toml_path"],
+                "toml_hash": self.uploaded_hash or "b" * 64,
+                "suggestions": [
+                    {
+                        "tracking_target_id": "target_1",
+                        "match_confidence": "EXACT_VIDEO_PATH",
+                        "match_evidence": "exact video path",
+                    }
+                ],
+            }
+        if action == "attach_toml":
+            return {
+                "status": "IMPORTED",
+                "toml_version": {
+                    "toml_version_id": "toml_1",
+                    "tracking_target_id": parameters[
+                        "tracking_target_id"
+                    ],
+                    "toml_version_number": 1,
+                },
+            }
+        if action == "list_toml_versions":
+            return {"toml_versions": []}
         raise AssertionError(f"unexpected action: {action}")
 
 
@@ -139,10 +173,12 @@ class MacClientTest(unittest.TestCase):
         self.transport = FakeTransport()
         self.cache = DisposableStillCache(self.root / "cache")
 
-    def _service(self, downloader=None) -> RemoteIntakeService:
+    def _service(self, downloader=None, uploader=None) -> RemoteIntakeService:
         arguments = {}
         if downloader is not None:
             arguments["downloader"] = downloader
+        if uploader is not None:
+            arguments["uploader"] = uploader
         return RemoteIntakeService(
             self.transport,
             ssh_config=self.ssh_config,
@@ -280,6 +316,51 @@ class MacClientTest(unittest.TestCase):
             },
         )
         self.assertNotIn("cache", json.dumps(parameters).lower())
+
+    def test_local_toml_upload_is_hash_verified_before_attachment(self) -> None:
+        source = self.root / "settings.toml"
+        source.write_text("threshold = 10\n", encoding="utf-8")
+
+        def uploader(
+            config: SSHClientConfig,
+            *,
+            local_path: Path,
+            remote_path: str,
+        ) -> str:
+            self.assertEqual(config, self.ssh_config)
+            self.transport.uploaded_hash = hashlib.sha256(
+                Path(local_path).read_bytes()
+            ).hexdigest()
+            return remote_path
+
+        service = self._service(uploader=uploader)
+        inspected = service.upload_local_toml(source)
+        attached = service.attach_toml(
+            toml_path=inspected["toml_path"],
+            tracking_target_id="target_1",
+        )
+
+        self.assertEqual(
+            inspected["toml_hash"], self.transport.uploaded_hash
+        )
+        self.assertEqual(attached["status"], "IMPORTED")
+        attach_call = self.transport.calls[-1]
+        self.assertEqual(attach_call[0], "attach_toml")
+        self.assertNotIn(str(source), json.dumps(attach_call[1]))
+
+    def test_local_folder_scan_ignores_hidden_and_symlinked_tomls(self) -> None:
+        folder = self.root / "tomls"
+        folder.mkdir()
+        visible = folder / "visible.toml"
+        visible.write_text("value = 1\n", encoding="utf-8")
+        (folder / ".hidden.toml").write_text("value = 2\n", encoding="utf-8")
+        symlink = folder / "linked.toml"
+        try:
+            symlink.symlink_to(visible)
+        except OSError:
+            self.skipTest("symlinks are unavailable")
+
+        self.assertEqual(find_local_tomls(folder), [visible.resolve()])
 
 
 if __name__ == "__main__":

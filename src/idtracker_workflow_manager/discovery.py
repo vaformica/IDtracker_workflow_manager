@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS file_discoveries (
     first_discovered_at TEXT NOT NULL,
     last_seen_at TEXT NOT NULL,
     registered_video_id TEXT,
+    attached_toml_version_id TEXT,
     FOREIGN KEY (registered_video_id) REFERENCES videos(video_id)
 );
 
@@ -122,6 +123,11 @@ def initialize_discovery_schema(database_path: str | Path) -> None:
             connection.execute(
                 "ALTER TABLE file_discoveries "
                 "ADD COLUMN pending_event_type TEXT"
+            )
+        if "attached_toml_version_id" not in discovery_columns:
+            connection.execute(
+                "ALTER TABLE file_discoveries "
+                "ADD COLUMN attached_toml_version_id TEXT"
             )
 
 
@@ -786,4 +792,28 @@ def mark_video_discovery_registered(
             WHERE canonical_path = ? AND file_kind = 'video'
             """,
             (video_id, str(Path(canonical_path).resolve(strict=False))),
+        )
+
+
+def mark_toml_discovery_attached(
+    database_path: str | Path,
+    *,
+    canonical_path: str | Path,
+    toml_version_id: str,
+) -> None:
+    """Remove an attached discovered TOML from the pending review queue."""
+
+    initialize_discovery_schema(database_path)
+    with connect_database(database_path) as connection:
+        connection.execute(
+            """
+            UPDATE file_discoveries
+            SET discovery_status = 'ATTACHED',
+                attached_toml_version_id = ?
+            WHERE canonical_path = ? AND file_kind = 'toml'
+            """,
+            (
+                toml_version_id,
+                str(Path(canonical_path).resolve(strict=False)),
+            ),
         )
