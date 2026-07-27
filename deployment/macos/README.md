@@ -37,6 +37,19 @@ The app stores only non-secret SSH settings in the user's Application Support
 folder. Authentication remains with the user's normal SSH agent or keychain.
 Verified stills go into the user's Caches folder and are disposable.
 
+## Isolated Firebird test launcher
+
+After `deployment/testing/setup_firebird_test.sh` has completed, launch the
+development GUI with its Firebird test fields prefilled:
+
+```bash
+deployment/testing/open_mac_test_app.sh
+```
+
+It uses the existing `firebird` SSH alias and the `vformic1-swat` account. The
+temporary profile contains no password or private key; SSH continues to use
+the user's configured keychain/agent settings.
+
 ## Signing and notarization
 
 PyInstaller gives the local bundle an ad-hoc signature. It is **not signed with

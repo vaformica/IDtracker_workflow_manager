@@ -2,13 +2,14 @@
 set -euo pipefail
 
 usage() {
-  echo "Usage: $0 --prefix ABSOLUTE_PATH --source ABSOLUTE_REPO_PATH --config ABSOLUTE_CONFIG_PATH [--dry-run]"
+  echo "Usage: $0 --prefix ABSOLUTE_PATH --source ABSOLUTE_REPO_PATH --config ABSOLUTE_CONFIG_PATH [--dry-run] [--replace-config]"
 }
 
 install_prefix=""
 source_repository=""
 backend_config=""
 dry_run="false"
+replace_config="false"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -26,6 +27,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --dry-run)
       dry_run="true"
+      shift
+      ;;
+    --replace-config)
+      replace_config="true"
       shift
       ;;
     *)
@@ -63,7 +68,11 @@ installed_config="$install_prefix/config/backend.json"
 if [[ "$dry_run" == "true" ]]; then
   echo "Would create virtual environment: $venv_path"
   echo "Would install package from: $source_repository"
-  echo "Would install configuration only if absent: $installed_config"
+  if [[ "$replace_config" == "true" ]]; then
+    echo "Would replace configuration: $installed_config"
+  else
+    echo "Would install configuration only if absent: $installed_config"
+  fi
   echo "Would run the backend read-only dry-run check"
   exit 0
 fi
@@ -72,7 +81,7 @@ mkdir -p "$install_prefix/config"
 python3 -m venv "$venv_path"
 "$venv_path/bin/python" -m pip install --no-deps "$source_repository"
 
-if [[ -e "$installed_config" ]]; then
+if [[ -e "$installed_config" && "$replace_config" != "true" ]]; then
   echo "Configuration already exists; leaving it unchanged: $installed_config"
 else
   install -m 0640 "$backend_config" "$installed_config"

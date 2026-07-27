@@ -95,6 +95,28 @@ class DeploymentTest(unittest.TestCase):
         self.assertIn("Would create virtual environment", completed.stdout)
         self.assertFalse(install_prefix.exists())
 
+    def test_test_setup_helpers_are_valid_shell_scripts(self) -> None:
+        for helper_name in (
+            "setup_firebird_test.sh",
+            "open_mac_test_app.sh",
+        ):
+            completed = subprocess.run(
+                [
+                    "bash",
+                    "-n",
+                    str(
+                        REPOSITORY_ROOT
+                        / "deployment"
+                        / "testing"
+                        / helper_name
+                    ),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

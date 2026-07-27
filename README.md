@@ -17,10 +17,11 @@ trajectories, transfer manifests, and sidecars without modifying them, and
 produces explicit TOML, orphan-session, and possible-duplicate review records.
 
 The Stage 2 GUI remains a local development prototype. Do **not** use it to
-register shared lab data because it opens SQLite and videos locally. No shared
-backend or Mac app has been installed and no real lab data have been written.
-The placeholder-command test established that SSH reached Firebird, but the
-real backend is not deployed yet.
+register shared lab data because it opens SQLite and videos locally. No
+production shared backend or lab-wide Mac app has been installed. A separate,
+isolated Firebird test backend may be deployed only under
+`/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing`; it has its
+own registry and copied fixtures, not real workflow records.
 
 Implementation must proceed one stage at a time according to
 [`planning/STAGE_EXECUTION_PLAN.md`](planning/STAGE_EXECUTION_PLAN.md). The

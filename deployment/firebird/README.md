@@ -61,6 +61,11 @@ After explicit authorization, repeat without `--dry-run`. The installer:
 3. installs the configuration only when no configuration already exists;
 4. runs the backend's read-only prerequisite check.
 
+Use `--replace-config` only when intentionally replacing the installed
+configuration with the supplied configuration. The isolated Firebird test
+helper uses that explicit flag; ordinary production installs leave an existing
+configuration untouched.
+
 The backend command accepts one request on standard input and returns one JSON
 response on standard output:
 
@@ -76,3 +81,22 @@ not by itself prove that an arbitrary network filesystem is safe for SQLite.
 Keep all registry access behind this backend, use one fixed Firebird host, and
 complete concurrency plus `PRAGMA integrity_check` validation before real lab
 deployment.
+
+## Isolated Firebird test setup
+
+For the current lab test account, run this from a Mac checkout after the two
+example recordings have been selected:
+
+```bash
+deployment/testing/setup_firebird_test.sh --dry-run
+deployment/testing/setup_firebird_test.sh
+```
+
+The helper uses the existing `firebird` SSH alias and only writes under
+`/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing`. It copies
+the two fixed source videos only when missing, preserves their originals and
+timestamps, copies the 24 canonical TOMLs and a complete fight A1 session,
+configures both test directories as legacy scan roots, syncs this repository,
+replaces only the isolated test backend configuration, and prints a successful
+JSON health response. It never writes to the original `2026_Videos` source
+directories.
