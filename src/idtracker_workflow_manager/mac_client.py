@@ -300,6 +300,54 @@ class RemoteIntakeService:
         parameters = {} if remote_path is None else {"remote_path": remote_path}
         return self.transport.request("list_search_directory", parameters)
 
+    def browse_session(self, remote_path: str | None = None) -> dict[str, Any]:
+        parameters = {} if remote_path is None else {"remote_path": remote_path}
+        result = self.transport.request("list_session_browser", parameters)
+        if not isinstance(result.get("directories"), list) or not isinstance(result.get("videos"), list):
+            raise SSHTransportError("invalid Finder-style browser response")
+        return result
+
+    def review_video_setup(self, video_path: str) -> dict[str, Any]:
+        result = self.transport.request("review_video_setup", {"video_path": video_path})
+        if not isinstance(result.get("cells"), list) or not isinstance(result.get("tomls"), list):
+            raise SSHTransportError("invalid setup-review response")
+        return result
+
+    def prepare_review_still(self, video_path: str) -> StillPreview:
+        result = self.transport.request("generate_review_still", {"video_path": video_path})
+        required = {
+            "video_id": str, "video_path": str, "still_png_path": str,
+            "still_hash": str, "still_frame_number": int,
+        }
+        for field, expected_type in required.items():
+            if not isinstance(result.get(field), expected_type):
+                raise SSHTransportError(f"Firebird review-still response has invalid {field}")
+        self.cache.initialize()
+        local_path = self.downloader(
+            self.ssh_config, remote_path=result["still_png_path"],
+            expected_sha256=result["still_hash"], cache_directory=self.cache.directory,
+        )
+        return StillPreview(
+            video_id=result["video_id"], video_path=result["video_path"],
+            remote_still_path=result["still_png_path"], still_sha256=result["still_hash"],
+            frame_number=result["still_frame_number"], local_cache_path=local_path,
+        )
+
+    def approve_video_setup(
+        self, *, video_path: str, video_type: str, cell_labels: list[str],
+        toml_attachments: list[dict[str, str]],
+    ) -> dict[str, Any]:
+        result = self.transport.request(
+            "approve_video_setup",
+            {
+                "video_path": video_path, "video_type": video_type,
+                "cell_labels": cell_labels, "toml_attachments": toml_attachments,
+            },
+        )
+        if not isinstance(result.get("workflow_status"), str):
+            raise SSHTransportError("invalid setup-approval response")
+        return result
+
     def find_session_workspace(
         self,
         *,

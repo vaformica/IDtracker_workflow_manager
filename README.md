@@ -135,7 +135,7 @@ idtracker-firebird-backend
 ```
 
 It reads one versioned JSON request from standard input and writes one JSON
-response. Supported actions through Stage 8 are:
+response. Supported actions through Stage 10 are:
 
 - `health`
 - `list_directory`
@@ -145,6 +145,10 @@ response. Supported actions through Stage 8 are:
 - `list_videos`
 - `find_session_workspace`
 - `list_search_directory`
+- `list_session_browser`
+- `review_video_setup`
+- `generate_review_still`
+- `approve_video_setup`
 - `unregister_video`
 - `void_tracking_targets`
 - `restore_tracking_targets`
@@ -175,6 +179,19 @@ The backend configuration defines the authoritative registry root, allowed
 video roots, TOML discovery roots, ffmpeg executable, supported video
 extensions, the minimum file age, and the number of unchanged scans required
 before a file is considered stable.
+
+### Stage 10 Finder-style workflow
+
+The normal Mac window is **Browse Firebird**, not the older administrative
+tabs. Choose an approved Firebird root, open folders in the next column, then
+choose an MP4. The right-hand review panel shows a verified still, an editable
+cell draft, and TOMLs whose filenames suggest the selected MP4 and a cell.
+
+Browsing and suggestions are read-only. Check the cells and suggested TOMLs
+you approve, then use **Approve setup** once. Firebird records the internal
+provenance, preserves an immutable TOML copy, and leaves the raw MP4/TOML in
+place. A video is labelled **Ready to run** only when each selected cell has an
+approved current TOML. IDtracker launching remains a later stage.
 
 ### Daily and Globus discovery
 

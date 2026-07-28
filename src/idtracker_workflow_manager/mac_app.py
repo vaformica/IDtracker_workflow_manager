@@ -51,6 +51,13 @@ class RemoteIntakeApp:
         self.workspace_node_candidates: dict[str, dict[str, Any]] = {}
         self.workspace_toml_nodes: dict[str, dict[str, Any]] = {}
         self.active_target_labels: set[str] = set()
+        self.session_browser_rows: dict[str, dict[str, Any]] = {}
+        self.session_folder_rows: dict[str, dict[str, Any]] = {}
+        self.session_video_rows: dict[str, dict[str, Any]] = {}
+        self.session_review: dict[str, Any] | None = None
+        self.session_cell_variables: dict[str, tk.BooleanVar] = {}
+        self.session_toml_variables: list[tuple[tk.BooleanVar, dict[str, Any]]] = []
+        self._advanced_tabs_added = False
         self.workspace_result: dict[str, list[dict[str, Any]]] = {}
         self._tree_search_state: dict[str, dict[str, Any]] = {}
         self.current_toml_inspection: dict[str, Any] | None = None
@@ -103,6 +110,7 @@ class RemoteIntakeApp:
     def _build_notebook(self) -> None:
         self.notebook = ttk.Notebook(self.root)
         self.notebook.pack(fill="both", expand=True, padx=10, pady=(0, 8))
+        self.session_browser_tab = ttk.Frame(self.notebook)
         self.browser_tab = ttk.Frame(self.notebook)
         self.workspace_tab = ttk.Frame(self.notebook)
         self.discovery_tab = ttk.Frame(self.notebook)
@@ -111,12 +119,8 @@ class RemoteIntakeApp:
         self.targets_tab = ttk.Frame(self.notebook)
         self.toml_tab = ttk.Frame(self.notebook)
         self.legacy_tab = ttk.Frame(self.notebook)
-        self.notebook.add(self.workspace_tab, text="Find session")
-        self.notebook.add(self.browser_tab, text="Advanced browser")
-        self.notebook.add(self.intake_tab, text="Register videos")
-        self.notebook.add(self.preview_tab, text="Still preview")
-        self.notebook.add(self.targets_tab, text="Occupied cells")
-        self.notebook.add(self.legacy_tab, text="Existing data review")
+        self.notebook.add(self.session_browser_tab, text="Browse Firebird")
+        self._build_session_browser()
         self._build_workspace()
         self._build_browser()
         self._build_intake()
@@ -231,6 +235,248 @@ class RemoteIntakeApp:
         for item, values in state["rows"]:
             if tree.exists(item) and table_row_matches_query(values, query):
                 tree.move(item, "", "end")
+
+    def _session_list(self, parent: ttk.Frame, headings: tuple[str, ...]) -> ttk.Treeview:
+        """Create one visible, scrollable Finder-style column."""
+
+        frame = ttk.Frame(parent)
+        frame.pack(fill="both", expand=True, padx=3, pady=3)
+        frame.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
+        tree = ttk.Treeview(frame, columns=headings, show="headings", selectmode="browse")
+        for heading in headings:
+            tree.heading(heading, text=heading.replace("_", " ").title())
+            tree.column(heading, width=150, stretch=True)
+        vertical = tk.Scrollbar(frame, orient="vertical", command=tree.yview, width=18)
+        horizontal = tk.Scrollbar(frame, orient="horizontal", command=tree.xview, width=18)
+        tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        tree.grid(row=0, column=0, sticky="nsew")
+        vertical.grid(row=0, column=1, sticky="ns")
+        horizontal.grid(row=1, column=0, sticky="ew")
+        return tree
+
+    def _build_session_browser(self) -> None:
+        header = ttk.Frame(self.session_browser_tab)
+        header.pack(fill="x", padx=8, pady=8)
+        ttk.Label(header, text="Browse Firebird", font=("TkDefaultFont", 13, "bold")).pack(side="left")
+        ttk.Button(header, text="Refresh inventory", command=self._refresh_session_browser).pack(side="left", padx=10)
+        ttk.Button(header, text="Advanced/Admin…", command=self._show_advanced_tabs).pack(side="right")
+        self.session_video_query = tk.StringVar()
+        ttk.Entry(header, textvariable=self.session_video_query, width=24).pack(side="right", padx=(4, 10))
+        ttk.Label(header, text="Search MP4s:").pack(side="right")
+        self.session_video_query.trace_add("write", lambda *_: self._render_session_videos())
+        self.session_browser_status = tk.StringVar(value="Connect, then choose an approved Firebird root.")
+        ttk.Label(self.session_browser_tab, textvariable=self.session_browser_status, wraplength=1150).pack(anchor="w", padx=8)
+        browser = ttk.PanedWindow(self.session_browser_tab, orient="horizontal")
+        browser.pack(fill="both", expand=True, padx=8, pady=8)
+        roots = ttk.LabelFrame(browser, text="1. Firebird roots")
+        folders = ttk.LabelFrame(browser, text="2. Folders / sessions")
+        videos = ttk.LabelFrame(browser, text="3. MP4s")
+        review = ttk.LabelFrame(browser, text="4. Review selected video")
+        browser.add(roots, weight=1)
+        browser.add(folders, weight=2)
+        browser.add(videos, weight=3)
+        browser.add(review, weight=4)
+        self.session_root_tree = self._session_list(roots, ("folder",))
+        self.session_folder_tree = self._session_list(folders, ("folder",))
+        self.session_video_tree = self._session_list(videos, ("video", "status", "cells", "tomls"))
+        self.session_root_tree.bind("<<TreeviewSelect>>", lambda _: self._open_session_root())
+        self.session_folder_tree.bind("<<TreeviewSelect>>", lambda _: self._open_session_folder())
+        self.session_video_tree.bind("<<TreeviewSelect>>", lambda _: self._open_session_video())
+        for tree, callback in (
+            (self.session_root_tree, self._open_session_root),
+            (self.session_folder_tree, self._open_session_folder),
+            (self.session_video_tree, self._open_session_video),
+        ):
+            tree.bind("<Double-1>", lambda _, action=callback: action())
+        folder_actions = ttk.Frame(folders)
+        folder_actions.pack(fill="x", padx=4, pady=(0, 4))
+        self.session_path = tk.StringVar(value="")
+        ttk.Button(folder_actions, text="Up", command=self._session_go_up).pack(side="left")
+        ttk.Label(folder_actions, textvariable=self.session_path, wraplength=280).pack(side="left", padx=6)
+
+        self.session_review_title = tk.StringVar(value="Choose an MP4 to review its proposed cells and TOMLs.")
+        ttk.Label(review, textvariable=self.session_review_title, wraplength=450, font=("TkDefaultFont", 11, "bold")).pack(anchor="w", padx=6, pady=5)
+        self.session_review_image = ttk.Label(review, text="No verified still loaded.")
+        self.session_review_image.pack(fill="both", expand=False, padx=6, pady=4)
+        type_row = ttk.Frame(review)
+        type_row.pack(fill="x", padx=6, pady=4)
+        ttk.Label(type_row, text="Video type:").pack(side="left")
+        self.session_review_type = tk.StringVar(value="unknown")
+        type_picker = ttk.Combobox(type_row, textvariable=self.session_review_type, values=("ba", "fight"), state="readonly", width=10)
+        type_picker.pack(side="left", padx=5)
+        type_picker.bind("<<ComboboxSelected>>", lambda _: self._populate_session_review())
+        self.session_cells_frame = ttk.LabelFrame(review, text="Occupied cells — review draft")
+        self.session_cells_frame.pack(fill="x", padx=6, pady=4)
+        self.session_tomls_frame = ttk.LabelFrame(review, text="TOMLs — select a suggested match to approve")
+        self.session_tomls_frame.pack(fill="both", expand=True, padx=6, pady=4)
+        self.session_review_summary = tk.StringVar(value="Nothing has been approved or changed.")
+        ttk.Label(review, textvariable=self.session_review_summary, wraplength=450).pack(anchor="w", padx=6, pady=4)
+        review_actions = ttk.Frame(review)
+        review_actions.pack(fill="x", padx=6, pady=(0, 6))
+        ttk.Button(review_actions, text="Approve setup", command=self._approve_session_setup).pack(side="left")
+        ttk.Button(review_actions, text="Discard / reload", command=self._reload_session_review).pack(side="left", padx=6)
+
+    def _show_advanced_tabs(self) -> None:
+        if not self._advanced_tabs_added:
+            for tab, name in (
+                (self.workspace_tab, "Prototype session finder"),
+                (self.browser_tab, "Advanced browser"),
+                (self.intake_tab, "Video records"),
+                (self.preview_tab, "Still tools"),
+                (self.targets_tab, "Target history"),
+                (self.legacy_tab, "Existing data review"),
+            ):
+                self.notebook.add(tab, text=name)
+            self._advanced_tabs_added = True
+        self.notebook.select(self.browser_tab)
+
+    def _refresh_session_browser(self) -> None:
+        result = self._run("Loading approved Firebird roots…", lambda: self._require_service().browse_session())
+        if result is None:
+            return
+        self.session_browser_rows.clear()
+        for item in self.session_root_tree.get_children():
+            self.session_root_tree.delete(item)
+        for entry in result["directories"]:
+            item = self.session_root_tree.insert("", "end", values=(entry["name"],))
+            self.session_browser_rows[item] = entry
+        self.session_browser_status.set("Choose a root, then browse folders and MP4s. Browsing is read-only.")
+
+    def _open_session_root(self) -> None:
+        selection = self.session_root_tree.selection()
+        if len(selection) == 1:
+            self._load_session_directory(self.session_browser_rows[selection[0]]["path"])
+
+    def _open_session_folder(self) -> None:
+        selection = self.session_folder_tree.selection()
+        if len(selection) == 1:
+            self._load_session_directory(self.session_folder_rows[selection[0]]["path"])
+
+    def _session_go_up(self) -> None:
+        current = getattr(self, "session_browser_directory", None)
+        if current and current.get("parent_path"):
+            self._load_session_directory(current["parent_path"])
+
+    def _load_session_directory(self, path: str) -> None:
+        result = self._run("Browsing Firebird folder…", lambda: self._require_service().browse_session(path))
+        if result is None:
+            return
+        self.session_browser_directory = result
+        self.session_path.set(result["path"])
+        self.session_folder_rows.clear()
+        self.session_video_rows.clear()
+        for tree in (self.session_folder_tree, self.session_video_tree):
+            for item in tree.get_children():
+                tree.delete(item)
+        for entry in result["directories"]:
+            item = self.session_folder_tree.insert("", "end", values=(entry["name"],))
+            self.session_folder_rows[item] = entry
+        self._render_session_videos()
+        self.session_browser_status.set(f"{len(result['directories'])} folder(s), {len(result['videos'])} MP4(s) in {result['path']}. Select one MP4 to review it.")
+
+    def _render_session_videos(self) -> None:
+        if not hasattr(self, "session_browser_directory"):
+            return
+        query = self.session_video_query.get().strip().casefold()
+        self.session_video_rows.clear()
+        for item in self.session_video_tree.get_children():
+            self.session_video_tree.delete(item)
+        for row in self.session_browser_directory.get("videos", []):
+            if query and query not in row["video_filename"].casefold() and query not in row["workflow_status"].casefold():
+                continue
+            item = self.session_video_tree.insert(
+                "", "end", values=(row["video_filename"], row["workflow_status"], row["selected_cells"], row["attached_tomls"])
+            )
+            self.session_video_rows[item] = row
+
+    def _open_session_video(self) -> None:
+        selection = self.session_video_tree.selection()
+        if len(selection) != 1:
+            return
+        row = self.session_video_rows[selection[0]]
+        review = self._run("Loading setup suggestions…", lambda: self._require_service().review_video_setup(row["video_path"]))
+        if review is None:
+            return
+        self.session_review = review
+        self.session_review_type.set(review["video_type"] if review["video_type"] in {"ba", "fight"} else "fight")
+        self.session_review_title.set(f"{review['video_filename']} — {row['workflow_status']} ({review['type_evidence']})")
+        still = self._run("Loading verified still…", lambda: self._require_service().prepare_review_still(row["video_path"]))
+        if still is not None:
+            image = tk.PhotoImage(file=str(still.local_cache_path))
+            factor = max(1, (image.width() + 439) // 440, (image.height() + 329) // 330)
+            if factor > 1:
+                image = image.subsample(factor, factor)
+            self.preview_image = image
+            self.session_review_image.configure(image=image, text="")
+        self._populate_session_review()
+
+    def _populate_session_review(self) -> None:
+        if self.session_review is None:
+            return
+        for frame in (self.session_cells_frame, self.session_tomls_frame):
+            for child in frame.winfo_children():
+                child.destroy()
+        existing = {row["cell_label"] for row in self.session_review["cells"] if row["selected"]}
+        self.session_cell_variables = {}
+        for index, label in enumerate(layout_position_labels(self.session_review_type.get())):
+            variable = tk.BooleanVar(value=label in existing)
+            variable.trace_add("write", lambda *_: self._update_session_review_summary())
+            self.session_cell_variables[label] = variable
+            ttk.Checkbutton(self.session_cells_frame, text=label, variable=variable).grid(row=index % 10, column=index // 10, sticky="w", padx=6, pady=2)
+        self.session_toml_variables = []
+        for toml in self.session_review["tomls"]:
+            variable = tk.BooleanVar(value=False)
+            variable.trace_add("write", lambda *_: self._update_session_review_summary())
+            if toml["status"] == "Suggested":
+                text = f"{toml['suggested_cell_label']}: {toml['toml_filename']} (suggested)"
+                ttk.Checkbutton(self.session_tomls_frame, text=text, variable=variable, wraplength=420).pack(anchor="w", padx=4, pady=2)
+                self.session_toml_variables.append((variable, toml))
+            else:
+                ttk.Label(self.session_tomls_frame, text=f"{toml['toml_filename']}: {toml['status']}", wraplength=420).pack(anchor="w", padx=4, pady=2)
+        if not self.session_review["tomls"]:
+            ttk.Label(self.session_tomls_frame, text="No TOMLs found with this MP4’s filename stem.").pack(anchor="w", padx=4, pady=4)
+        self._update_session_review_summary()
+
+    def _update_session_review_summary(self) -> None:
+        selected = {label for label, variable in self.session_cell_variables.items() if variable.get()}
+        attachments = [toml for variable, toml in self.session_toml_variables if variable.get()]
+        already_approved = {
+            row["cell_label"] for row in (self.session_review or {}).get("cells", [])
+            if row.get("toml_status") == "Approved"
+        }
+        missing = len(selected - already_approved - {toml["suggested_cell_label"] for toml in attachments})
+        self.session_review_summary.set(f"Draft: {len(selected)} selected cell(s); {len(attachments)} TOML match(es) selected; {missing} selected cell(s) still lack a newly selected TOML. Nothing is saved until Approve setup.")
+
+    def _reload_session_review(self) -> None:
+        if self.session_review is None:
+            return
+        for item, row in self.session_video_rows.items():
+            if row["video_path"] == self.session_review["video_path"]:
+                self.session_video_tree.selection_set(item)
+                self._open_session_video()
+                return
+
+    def _approve_session_setup(self) -> None:
+        if self.session_review is None:
+            messagebox.showinfo("Approve setup", "Select an MP4 first.")
+            return
+        cells = [label for label, variable in self.session_cell_variables.items() if variable.get()]
+        attachments = [
+            {"cell_label": toml["suggested_cell_label"], "toml_path": toml["toml_path"]}
+            for variable, toml in self.session_toml_variables if variable.get()
+        ]
+        result = self._run(
+            "Saving reviewed setup on Firebird…",
+            lambda: self._require_service().approve_video_setup(
+                video_path=self.session_review["video_path"], video_type=self.session_review_type.get(),
+                cell_labels=cells, toml_attachments=attachments,
+            ),
+        )
+        if result is not None:
+            self.session_browser_status.set(f"Setup approved: {result['workflow_status']}; {result['created_targets']} new target(s), {result['imported_tomls']} TOML(s).")
+            self._load_session_directory(self.session_browser_directory["path"])
+
 
     def _build_browser(self) -> None:
         controls = ttk.Frame(self.browser_tab)
@@ -1008,7 +1254,7 @@ class RemoteIntakeApp:
                 f"{health['authenticated_user']} using protocol "
                 f"{health['protocol_version']}."
             )
-            self._browse(None)
+            self._refresh_session_browser()
 
     def _browse(self, remote_path: str | None) -> None:
         result = self._run(

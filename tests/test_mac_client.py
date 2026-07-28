@@ -104,6 +104,25 @@ class FakeTransport:
                 "toml_versions": [],
                 "unattached_tomls": [],
             }
+        if action == "list_session_browser":
+            return {
+                "path": parameters.get("remote_path"),
+                "parent_path": None,
+                "directories": [],
+                "videos": [{"video_filename": "fight.mp4", "workflow_status": "Needs review"}],
+            }
+        if action == "review_video_setup":
+            return {
+                "video_path": parameters["video_path"],
+                "cells": [],
+                "tomls": [],
+            }
+        if action == "approve_video_setup":
+            return {
+                "workflow_status": "Ready to run",
+                "created_targets": 1,
+                "imported_tomls": 1,
+            }
         if action == "list_tracking_targets":
             return {
                 "targets": [
@@ -264,6 +283,26 @@ class MacClientTest(unittest.TestCase):
         self.assertEqual(
             self.transport.calls,
             [("find_session_workspace", {"date": "2026-06-30", "act": "ACT1", "video_type": "fight", "text": "Camera", "search_root": ""})],
+        )
+
+    def test_finder_style_setup_uses_review_then_one_approval_request(self) -> None:
+        service = self._service()
+
+        browser = service.browse_session("/firebird/videos/day")
+        review = service.review_video_setup("/firebird/videos/fight.mp4")
+        approved = service.approve_video_setup(
+            video_path="/firebird/videos/fight.mp4",
+            video_type="fight",
+            cell_labels=["A1"],
+            toml_attachments=[{"cell_label": "A1", "toml_path": "/firebird/tomls/fight_A1.toml"}],
+        )
+
+        self.assertEqual(browser["videos"][0]["workflow_status"], "Needs review")
+        self.assertEqual(review["video_path"], "/firebird/videos/fight.mp4")
+        self.assertEqual(approved["workflow_status"], "Ready to run")
+        self.assertEqual(
+            [call[0] for call in self.transport.calls],
+            ["list_session_browser", "review_video_setup", "approve_video_setup"],
         )
 
     def test_batch_registration_retains_confirmed_partial_results(self) -> None:

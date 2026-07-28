@@ -473,6 +473,12 @@ Goal: replace the normal tab-and-table workflow with a Finder-style column
 browser. A lab member should begin with Firebird folders and videos, not with
 database terminology such as “registered video” or “tracking target.”
 
+Implementation status: completed. The normal Mac app now starts in the
+four-column Firebird browser, provides a selected-video still/cell/TOML review
+draft, and saves an explicit reviewed setup through one audited Firebird action.
+Older tooling is hidden behind Advanced/Admin. IDtracker launching remains
+deferred to Stage 11.
+
 Normal operator flow:
 
 ```text
@@ -649,8 +655,8 @@ Requirements:
 
 Use a new chat for implementation once ready.
 
-Stages 0 through 9 are complete as backend/prototype work. The earlier normal
-GUI is superseded. Stage 10 is the current implementation unit.
+Stages 0 through 10 are complete. The earlier normal GUI is superseded; Stage
+11 is the current implementation unit.
 Point Codex to:
 
 ```text

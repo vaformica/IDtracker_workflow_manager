@@ -128,6 +128,39 @@ class RemoteBackendTest(unittest.TestCase):
         self.assertEqual(len(scoped["data"]["candidates"]), 1)
         self.assertEqual(scoped["data"]["candidates"][0]["video_path"], str(in_folder))
 
+    def test_finder_browser_review_is_read_only_until_setup_is_approved(self) -> None:
+        session = self.video_root / "20260701"
+        session.mkdir()
+        video = session / "Camera_1_20260701_1332_FIGHT_ACT1.mp4"
+        video.write_bytes(b"video")
+        toml = self.toml_root / "Camera_1_20260701_1332_FIGHT_ACT1_A1.toml"
+        toml.write_text(f'video_path = "{video}"\n', encoding="utf-8")
+
+        browser = self._request("list_session_browser", {"remote_path": str(session)})
+        self.assertTrue(browser["ok"])
+        self.assertEqual(browser["data"]["videos"][0]["workflow_status"], "Needs review")
+        review = self._request("review_video_setup", {"video_path": str(video)})
+        self.assertTrue(review["ok"])
+        self.assertEqual(review["data"]["tomls"][0]["suggested_cell_label"], "A1")
+        self.assertFalse(self.config.database_path.exists())
+
+        approved = self._request(
+            "approve_video_setup",
+            {
+                "video_path": str(video),
+                "video_type": "fight",
+                "cell_labels": ["A1"],
+                "toml_attachments": [{"cell_label": "A1", "toml_path": str(toml)}],
+            },
+        )
+        self.assertTrue(approved["ok"])
+        self.assertEqual(approved["data"]["workflow_status"], "Ready to run")
+        self.assertEqual(toml.read_text(encoding="utf-8"), f'video_path = "{video}"\n')
+        self.assertEqual(
+            self._request("list_session_browser", {"remote_path": str(session)})["data"]["videos"][0]["workflow_status"],
+            "Ready to run",
+        )
+
     def test_session_finder_labels_registered_and_filename_candidates(self) -> None:
         registered_path = self.video_root / "Camera_1_20260630_1342_FIGHT_ACT1.mp4"
         discovered_path = self.video_root / "Camera_2_20260630_1500_FIGHT_ACT1.mp4"

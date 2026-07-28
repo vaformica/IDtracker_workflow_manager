@@ -39,6 +39,7 @@ from .registry import (
     create_tracking_targets_idempotent,
     export_tracking_targets_csv,
     export_videos_csv,
+    generate_video_id,
     initialize_database,
     list_tracking_targets,
     record_still_failure,
@@ -61,6 +62,7 @@ from .toml_workflow import (
 PROTOCOL_VERSION = 1
 BACKEND_NAME = "idtracker-workflow-firebird"
 _SAFE_FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
+_CELL_SUFFIX = re.compile(r"(?:^|[_-])(?P<cell>[A-D][1-5])(?:[_-]|$)", re.IGNORECASE)
 
 
 class ProtocolError(ValueError):
@@ -238,6 +240,227 @@ class FirebirdBackend:
         entries.sort(key=lambda entry: entry["name"].casefold())
         return {"path": str(directory), "entries": entries}
 
+    def _browser_video_rows(self, directory: Path) -> list[dict[str, Any]]:
+        """Return direct MP4 children with human-facing setup state only."""
+
+        registered: dict[str, dict[str, Any]] = {}
+        targets_by_video: dict[str, list[dict[str, Any]]] = {}
+        toml_target_ids: set[str] = set()
+        if self.config.database_path.is_file():
+            with self._lock(), connect_database(self.config.database_path) as connection:
+                registered = {
+                    row["video_path"]: dict(row)
+                    for row in connection.execute(
+                        "SELECT * FROM videos WHERE registration_status = 'REGISTERED'"
+                    ).fetchall()
+                }
+                for row in connection.execute(
+                    "SELECT * FROM tracking_targets WHERE target_status != 'VOIDED'"
+                ).fetchall():
+                    targets_by_video.setdefault(row["video_id"], []).append(dict(row))
+                toml_target_ids = {
+                    row["tracking_target_id"]
+                    for row in connection.execute(
+                        "SELECT tracking_target_id FROM toml_versions WHERE is_current = 1"
+                    ).fetchall()
+                }
+
+        rows: list[dict[str, Any]] = []
+        for child in directory.iterdir():
+            if child.name.startswith(".") or child.is_symlink() or not child.is_file():
+                continue
+            try:
+                video_path = self.config.canonical_video_path(child)
+            except ConfigurationError:
+                continue
+            record = registered.get(str(video_path))
+            active_targets = targets_by_video.get(record["video_id"], []) if record else []
+            attached_count = sum(
+                target["tracking_target_id"] in toml_target_ids
+                for target in active_targets
+            )
+            if not record or not active_targets:
+                status = "Needs review"
+            elif attached_count < len(active_targets):
+                status = "Setup incomplete"
+            else:
+                status = "Ready to run"
+            rows.append(
+                {
+                    "video_path": str(video_path),
+                    "video_filename": video_path.name,
+                    "video_id": record["video_id"] if record else None,
+                    "video_type": record["video_type"] if record else self._provisional_video_type(str(video_path)),
+                    "type_evidence": "approved setup" if record else "filename suggestion only",
+                    "workflow_status": status,
+                    "selected_cells": len(active_targets),
+                    "attached_tomls": attached_count,
+                }
+            )
+        return sorted(rows, key=lambda row: row["video_filename"].casefold())
+
+    def list_session_browser(self, remote_path: str | None = None) -> dict[str, Any]:
+        """Read one Finder-style directory column without exposing raw tables."""
+
+        if remote_path is None:
+            return {
+                "path": None,
+                "parent_path": None,
+                "directories": [
+                    {"name": root.name, "path": str(root), "kind": "root"}
+                    for root in self.config.selectable_search_roots
+                    if root.is_dir()
+                ],
+                "videos": [],
+            }
+        directory = self.config.canonical_search_directory(remote_path)
+        directories: list[dict[str, str]] = []
+        for child in directory.iterdir():
+            if child.name.startswith(".") or child.is_symlink() or not child.is_dir():
+                continue
+            try:
+                allowed = self.config.canonical_search_directory(child)
+            except ConfigurationError:
+                continue
+            directories.append({"name": allowed.name, "path": str(allowed), "kind": "directory"})
+        parent = directory.parent
+        parent_path = (
+            str(parent)
+            if any(parent.is_relative_to(root) for root in self.config.selectable_search_roots)
+            else None
+        )
+        return {
+            "path": str(directory),
+            "parent_path": parent_path,
+            "directories": sorted(directories, key=lambda row: row["name"].casefold()),
+            "videos": self._browser_video_rows(directory),
+        }
+
+    def _matching_source_tomls(self, video_path: Path) -> list[Path]:
+        """Read-only TOML discovery for one selected MP4, without auto-attachment."""
+
+        video_stem = video_path.stem.casefold()
+        matches: list[Path] = []
+        for root in self.config.toml_roots:
+            if not root.is_dir():
+                continue
+            for candidate in root.rglob("*.toml"):
+                if (
+                    candidate.name.startswith(".")
+                    or candidate.is_symlink()
+                    or not candidate.is_file()
+                    or video_stem not in candidate.stem.casefold()
+                ):
+                    continue
+                matches.append(candidate.resolve(strict=True))
+        return sorted(set(matches), key=lambda path: str(path).casefold())
+
+    def review_video_setup(self, *, video_path: str) -> dict[str, Any]:
+        """Return a no-write cell/TOML review draft for one selected MP4."""
+
+        video = self.config.canonical_video_path(video_path)
+        existing: dict[str, Any] | None = None
+        active_targets: list[dict[str, Any]] = []
+        current_tomls: dict[str, dict[str, Any]] = {}
+        if self.config.database_path.is_file():
+            with self._lock(), connect_database(self.config.database_path) as connection:
+                row = connection.execute(
+                    "SELECT * FROM videos WHERE video_path = ? AND registration_status = 'REGISTERED'",
+                    (str(video),),
+                ).fetchone()
+                if row is not None:
+                    existing = dict(row)
+                    active_targets = [dict(item) for item in connection.execute(
+                        "SELECT * FROM tracking_targets WHERE video_id = ? AND target_status != 'VOIDED' ORDER BY cell_label",
+                        (existing["video_id"],),
+                    ).fetchall()]
+                    current_tomls = {
+                        row["tracking_target_id"]: dict(row)
+                        for row in connection.execute(
+                            "SELECT * FROM toml_versions WHERE is_current = 1"
+                        ).fetchall()
+                    }
+        video_type = existing["video_type"] if existing else self._provisional_video_type(str(video))
+        known_cells = {
+            target["cell_label"]: target for target in active_targets
+        }
+        attachments = []
+        for source in self._matching_source_tomls(video):
+            suffix = _CELL_SUFFIX.search(source.stem)
+            cell_label = suffix.group("cell").upper() if suffix else None
+            target = known_cells.get(cell_label or "")
+            if target and target["tracking_target_id"] in current_tomls:
+                status = "Already approved"
+                evidence = "current immutable TOML version already exists for this cell"
+            elif cell_label:
+                status = "Suggested"
+                evidence = "filename shares this MP4 stem and contains this cell label"
+            else:
+                status = "Unmatched"
+                evidence = "filename shares this MP4 stem but no recognized cell label was found"
+            attachments.append(
+                {
+                    "toml_path": str(source),
+                    "toml_filename": source.name,
+                    "suggested_cell_label": cell_label,
+                    "status": status,
+                    "evidence": evidence,
+                    "current_target_id": target["tracking_target_id"] if target else None,
+                }
+            )
+        cells = [
+            {
+                "cell_label": target["cell_label"],
+                "selected": True,
+                "toml_status": "Approved" if target["tracking_target_id"] in current_tomls else "Missing TOML",
+            }
+            for target in active_targets
+        ]
+        return {
+            "video_path": str(video),
+            "video_filename": video.name,
+            "video_id": existing["video_id"] if existing else None,
+            "video_type": video_type,
+            "type_evidence": "approved setup" if existing else "filename suggestion only",
+            "cells": cells,
+            "tomls": attachments,
+        }
+
+    def generate_review_still(self, *, video_path: str) -> dict[str, Any]:
+        """Generate or reuse a verified display still before setup approval."""
+
+        video = self.config.canonical_video_path(video_path)
+        video_id = generate_video_id(video)
+        for candidate in sorted(self.config.stills_directory.glob(f"{video_id}__frame_*.png")):
+            if candidate.is_file() and candidate.stat().st_size > 0:
+                frame = int(candidate.stem.rsplit("_", 1)[-1])
+                return {
+                    "video_id": video_id,
+                    "video_path": str(video),
+                    "still_png_path": str(candidate),
+                    "still_hash": sha256_file(candidate),
+                    "still_frame_number": frame,
+                    "still_generation_status": "SUCCESS",
+                }
+        still = generate_still_png(
+            video, self.config.stills_directory, video_id,
+            ffmpeg_executable=self.config.ffmpeg_executable, runner=self.still_runner,
+        )
+        still_hash = sha256_file(still.png_path)
+        self._audit(
+            action="generate_review_still",
+            details={"video_path": str(video), "still_png_path": str(still.png_path), "still_hash": still_hash},
+            authenticated_user=self.user_provider(),
+        )
+        return {
+            "video_id": video_id,
+            "video_path": str(video),
+            "still_png_path": str(still.png_path),
+            "still_hash": still_hash,
+            "still_frame_number": still.frame_number,
+            "still_generation_status": "SUCCESS",
+        }
+
     def register_video(
         self,
         *,
@@ -285,6 +508,171 @@ class FirebirdBackend:
                 authenticated_user=authenticated_user,
             )
         return result
+
+    def approve_video_setup(
+        self,
+        *,
+        video_path: str,
+        video_type: str,
+        cell_labels: list[str],
+        toml_attachments: list[dict[str, str]],
+    ) -> dict[str, Any]:
+        """Apply one reviewed setup decision while preserving raw sources/history."""
+
+        video = self.config.canonical_video_path(video_path)
+        normalized_type = video_type.strip().lower()
+        if normalized_type not in {"ba", "fight"}:
+            raise ValueError("approve setup requires video type ba or fight")
+        normalized_cells = sorted({label.strip().upper() for label in cell_labels if label.strip()})
+        if not normalized_cells:
+            raise ValueError("select at least one occupied cell before approval")
+        allowed_cells = {
+            f"{row}{column}"
+            for row, columns in (("A", range(1, 6)), ("B", range(1, 6)), ("C", range(1, 6)), ("D", range(1, 6)))
+        } if normalized_type == "ba" else {
+            f"{row}{column}"
+            for row in ("A", "B", "C") for column in range(1, 5)
+        }
+        if any(label not in allowed_cells for label in normalized_cells):
+            raise ValueError("selected cells do not match the chosen video layout")
+        attachment_by_cell: dict[str, Path] = {}
+        authenticated_user = self.user_provider()
+        for attachment in toml_attachments:
+            cell = attachment["cell_label"].strip().upper()
+            if cell not in normalized_cells:
+                raise ValueError("a TOML can be approved only for a selected cell")
+            if cell in attachment_by_cell:
+                raise ValueError("only one TOML may be approved for each cell at a time")
+            attachment_by_cell[cell] = self._canonical_toml_source(
+                attachment["toml_path"], authenticated_user=authenticated_user
+            )
+
+        with self._lock():
+            initialize_database(self.config.database_path)
+            initialize_discovery_schema(self.config.database_path)
+            initialize_toml_schema(self.config.database_path)
+            preview = self.generate_review_still(video_path=str(video))
+            registered = upsert_video(
+                self.config.database_path,
+                video,
+                video_type=normalized_type,
+                video_type_source="reviewed_setup",
+                created_by=authenticated_user,
+            )
+            record_still_success(
+                self.config.database_path,
+                registered["video_id"],
+                frame_number=preview["still_frame_number"],
+                still_png_path=preview["still_png_path"],
+                still_hash=preview["still_hash"],
+            )
+            mark_video_discovery_registered(
+                self.config.database_path,
+                canonical_path=video,
+                video_id=registered["video_id"],
+            )
+            with connect_database(self.config.database_path) as connection:
+                all_targets = [dict(row) for row in connection.execute(
+                    "SELECT * FROM tracking_targets WHERE video_id = ?",
+                    (registered["video_id"],),
+                ).fetchall()]
+            restore_ids = [
+                row["tracking_target_id"] for row in all_targets
+                if row["cell_label"] in normalized_cells and row["target_status"] == "VOIDED"
+            ]
+            if restore_ids:
+                restore_tracking_targets(
+                    self.config.database_path, restore_ids,
+                    reason="restored by reviewed setup approval", created_by=authenticated_user,
+                )
+            void_ids = [
+                row["tracking_target_id"] for row in all_targets
+                if row["cell_label"] not in normalized_cells and row["target_status"] != "VOIDED"
+            ]
+            if void_ids:
+                blocked = [
+                    row["cell_label"] for row in all_targets
+                    if row["tracking_target_id"] in void_ids
+                    and any(row.get(field) for field in ("current_idtracker_run_id", "current_postprocessing_run_id", "current_qc_decision_id"))
+                ]
+                if blocked:
+                    raise ValueError("cannot remove cells with downstream workflow history: " + ", ".join(sorted(blocked)))
+                void_tracking_targets(
+                    self.config.database_path, void_ids,
+                    reason="removed by reviewed setup approval", created_by=authenticated_user,
+                )
+            created = create_tracking_targets_idempotent(
+                self.config.database_path,
+                registered["video_id"], normalized_cells, normalized_type,
+                created_by=authenticated_user,
+            )
+            with connect_database(self.config.database_path) as connection:
+                target_by_cell = {
+                    row["cell_label"]: row["tracking_target_id"]
+                    for row in connection.execute(
+                        "SELECT cell_label, tracking_target_id FROM tracking_targets WHERE video_id = ? AND target_status != 'VOIDED'",
+                        (registered["video_id"],),
+                    ).fetchall()
+                }
+            imported: list[dict[str, Any]] = []
+            for cell, source in attachment_by_cell.items():
+                result = import_toml_version(
+                    self.config.database_path,
+                    source_path=source,
+                    registry_directory=self.config.toml_registry_directory,
+                    tracking_target_id=target_by_cell[cell],
+                    created_by=authenticated_user,
+                    import_method="remote_firebird_selection",
+                    match_confidence="USER_APPROVED",
+                    match_evidence="operator approved suggestion in Finder-style setup review",
+                )
+                mark_toml_discovery_attached(
+                    self.config.database_path,
+                    canonical_path=source,
+                    toml_version_id=result["toml_version"]["toml_version_id"],
+                )
+                imported.append(result)
+            export_path = export_tracking_targets_csv(
+                self.config.database_path,
+                self.config.exports_directory / "tracking_targets_latest.csv",
+            )
+            self._audit(
+                action="approve_video_setup",
+                details={
+                    "video_id": registered["video_id"], "video_path": str(video),
+                    "video_type": normalized_type, "selected_cells": normalized_cells,
+                    "approved_toml_cells": sorted(attachment_by_cell),
+                    "voided_target_ids": void_ids, "restored_target_ids": restore_ids,
+                    "created_target_ids": [row["tracking_target_id"] for row in created["created"]],
+                    "target_export_path": str(export_path), "target_export_hash": sha256_file(export_path),
+                },
+                authenticated_user=authenticated_user,
+            )
+        with connect_database(self.config.database_path) as connection:
+            active_ids = [
+                row[0] for row in connection.execute(
+                    "SELECT tracking_target_id FROM tracking_targets WHERE video_id = ? AND target_status != 'VOIDED'",
+                    (registered["video_id"],),
+                ).fetchall()
+            ]
+            if active_ids:
+                current_count = connection.execute(
+                    "SELECT COUNT(*) FROM toml_versions WHERE is_current = 1 "
+                    "AND tracking_target_id IN ("
+                    + ",".join("?" for _ in active_ids)
+                    + ")",
+                    active_ids,
+                ).fetchone()[0]
+            else:
+                current_count = 0
+        return {
+            "video_id": registered["video_id"],
+            "workflow_status": "Ready to run" if active_ids and current_count == len(active_ids) else "Setup incomplete",
+            "created_targets": len(created["created"]),
+            "restored_targets": len(restore_ids),
+            "voided_targets": len(void_ids),
+            "imported_tomls": len(imported),
+        }
 
     def list_videos(self) -> dict[str, Any]:
         if not self.config.database_path.is_file():
@@ -1144,6 +1532,48 @@ class FirebirdBackend:
             if remote_path is not None and not isinstance(remote_path, str):
                 raise ProtocolError("remote_path must be a string or null")
             return self.list_search_directory(remote_path)
+        if action == "list_session_browser":
+            self._require_parameters(
+                action, parameters, allowed=frozenset({"remote_path"})
+            )
+            remote_path = parameters.get("remote_path")
+            if remote_path is not None and not isinstance(remote_path, str):
+                raise ProtocolError("remote_path must be a string or null")
+            return self.list_session_browser(remote_path)
+        if action in {"review_video_setup", "generate_review_still"}:
+            self._require_parameters(
+                action, parameters, allowed=frozenset({"video_path"}),
+                required=frozenset({"video_path"}),
+            )
+            if not isinstance(parameters["video_path"], str):
+                raise ProtocolError("video_path must be a string")
+            if action == "review_video_setup":
+                return self.review_video_setup(video_path=parameters["video_path"])
+            return self.generate_review_still(video_path=parameters["video_path"])
+        if action == "approve_video_setup":
+            self._require_parameters(
+                action,
+                parameters,
+                allowed=frozenset({"video_path", "video_type", "cell_labels", "toml_attachments"}),
+                required=frozenset({"video_path", "video_type", "cell_labels", "toml_attachments"}),
+            )
+            if not isinstance(parameters["video_path"], str) or not isinstance(parameters["video_type"], str):
+                raise ProtocolError("video_path and video_type must be strings")
+            if not isinstance(parameters["cell_labels"], list) or any(not isinstance(value, str) for value in parameters["cell_labels"]):
+                raise ProtocolError("cell_labels must be a list of strings")
+            attachments = parameters["toml_attachments"]
+            if not isinstance(attachments, list) or any(
+                not isinstance(value, dict)
+                or set(value) != {"cell_label", "toml_path"}
+                or not isinstance(value["cell_label"], str)
+                or not isinstance(value["toml_path"], str)
+                for value in attachments
+            ):
+                raise ProtocolError("toml_attachments must contain cell_label and toml_path strings")
+            return self.approve_video_setup(
+                video_path=parameters["video_path"], video_type=parameters["video_type"],
+                cell_labels=parameters["cell_labels"], toml_attachments=attachments,
+            )
         if action == "scan_files":
             self._require_parameters(action, parameters, allowed=frozenset())
             return self.scan_files()
