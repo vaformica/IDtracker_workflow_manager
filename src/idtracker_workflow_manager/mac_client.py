@@ -361,9 +361,11 @@ class RemoteIntakeService:
     def prepare_still(
         self, video_id: str, *, force_refresh: bool = False
     ) -> StillPreview:
-        result = self.transport.request(
-            "generate_still", {"video_id": video_id}
-        )
+        result = self.transport.request("get_still_status", {"video_id": video_id})
+        if force_refresh or result.get("still_generation_status") != "SUCCESS":
+            result = self.transport.request(
+                "generate_still", {"video_id": video_id}
+            )
         required = {
             "video_id": str,
             "video_path": str,
@@ -398,15 +400,39 @@ class RemoteIntakeService:
             local_cache_path=local_path,
         )
 
-    def list_targets(self, video_id: str) -> list[dict[str, Any]]:
+    def list_targets(
+        self, video_id: str, *, include_voided: bool = False
+    ) -> list[dict[str, Any]]:
         if not video_id.strip():
             raise ValueError("video_id must not be empty")
         targets = self.transport.request(
-            "list_tracking_targets", {"video_id": video_id}
+            "list_tracking_targets",
+            {"video_id": video_id, "include_voided": include_voided},
         ).get("targets")
         if not isinstance(targets, list):
             raise SSHTransportError("invalid tracking-target response")
         return targets
+
+    def void_targets(
+        self, tracking_target_ids: list[str], *, reason: str
+    ) -> dict[str, Any]:
+        return self.transport.request(
+            "void_tracking_targets",
+            {"tracking_target_ids": tracking_target_ids, "reason": reason},
+        )
+
+    def restore_targets(
+        self, tracking_target_ids: list[str], *, reason: str
+    ) -> dict[str, Any]:
+        return self.transport.request(
+            "restore_tracking_targets",
+            {"tracking_target_ids": tracking_target_ids, "reason": reason},
+        )
+
+    def unregister_video(self, video_id: str, *, reason: str) -> dict[str, Any]:
+        return self.transport.request(
+            "unregister_video", {"video_id": video_id, "reason": reason}
+        )
 
     def create_targets(
         self,

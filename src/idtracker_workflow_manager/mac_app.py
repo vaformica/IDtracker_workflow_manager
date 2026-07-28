@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Any
 
 from .mac_client import (
@@ -48,6 +48,7 @@ class RemoteIntakeApp:
         self.toml_sources: dict[str, dict[str, Any]] = {}
         self.discovery_rows: dict[str, dict[str, Any]] = {}
         self.workspace_rows: dict[str, dict[str, Any]] = {}
+        self.workspace_node_candidates: dict[str, dict[str, Any]] = {}
         self.workspace_result: dict[str, list[dict[str, Any]]] = {}
         self._tree_search_state: dict[str, dict[str, Any]] = {}
         self.current_toml_inspection: dict[str, Any] | None = None
@@ -109,8 +110,7 @@ class RemoteIntakeApp:
         self.toml_tab = ttk.Frame(self.notebook)
         self.legacy_tab = ttk.Frame(self.notebook)
         self.notebook.add(self.workspace_tab, text="Find session")
-        self.notebook.add(self.browser_tab, text="Browse Firebird")
-        self.notebook.add(self.discovery_tab, text="New files")
+        self.notebook.add(self.browser_tab, text="Advanced browser")
         self.notebook.add(self.intake_tab, text="Register videos")
         self.notebook.add(self.preview_tab, text="Still preview")
         self.notebook.add(self.targets_tab, text="Occupied cells")
@@ -118,7 +118,6 @@ class RemoteIntakeApp:
         self.notebook.add(self.legacy_tab, text="Existing data review")
         self._build_workspace()
         self._build_browser()
-        self._build_discovery()
         self._build_intake()
         self._build_preview()
         self._build_targets()
@@ -277,23 +276,43 @@ class RemoteIntakeApp:
         ttk.Button(controls, text="Scan, then find", command=self._scan_then_find_workspace).grid(row=1, column=5, padx=6)
         self.workspace_summary = tk.StringVar(value="Search registered videos and reviewed discovery records. Nothing is changed by Find.")
         ttk.Label(self.workspace_tab, textvariable=self.workspace_summary, wraplength=1100).pack(anchor="w", padx=8)
-        self.workspace_tree = self._tree(self.workspace_tab, ("status", "video_file", "type", "evidence"), selectmode="browse")
+        tree_frame = ttk.Frame(self.workspace_tab)
+        tree_frame.pack(fill="both", expand=True, padx=6, pady=6)
+        tree_frame.rowconfigure(0, weight=1)
+        tree_frame.columnconfigure(0, weight=1)
+        self.workspace_tree = ttk.Treeview(
+            tree_frame,
+            columns=("status", "details", "evidence"),
+            show="tree headings",
+            selectmode="browse",
+        )
+        self.workspace_tree.heading("#0", text="Session workflow")
+        self.workspace_tree.heading("status", text="Status")
+        self.workspace_tree.heading("details", text="Details")
+        self.workspace_tree.heading("evidence", text="Evidence")
+        self.workspace_tree.column("#0", width=490, stretch=True)
+        self.workspace_tree.column("status", width=150, stretch=False)
+        self.workspace_tree.column("details", width=220, stretch=True)
+        self.workspace_tree.column("evidence", width=400, stretch=True)
+        workspace_vertical = ttk.Scrollbar(
+            tree_frame, orient="vertical", command=self.workspace_tree.yview
+        )
+        workspace_horizontal = ttk.Scrollbar(
+            tree_frame, orient="horizontal", command=self.workspace_tree.xview
+        )
+        self.workspace_tree.configure(
+            yscrollcommand=workspace_vertical.set,
+            xscrollcommand=workspace_horizontal.set,
+        )
+        self.workspace_tree.grid(row=0, column=0, sticky="nsew")
+        workspace_vertical.grid(row=0, column=1, sticky="ns")
+        workspace_horizontal.grid(row=1, column=0, sticky="ew")
         self.workspace_tree.bind("<<TreeviewSelect>>", lambda _: self._show_workspace_selection())
         actions = ttk.Frame(self.workspace_tab)
         actions.pack(fill="x", padx=6)
         ttk.Button(actions, text="Continue with selected video", command=self._continue_workspace_video).pack(side="left", padx=(0, 6))
-        self.workspace_identity = tk.StringVar(value="Select one candidate to see its Firebird path and related records.")
+        self.workspace_identity = tk.StringVar(value="Select an MP4 or any item beneath it to see the Firebird path.")
         ttk.Label(self.workspace_tab, textvariable=self.workspace_identity, wraplength=1100).pack(anchor="w", padx=8, pady=(6, 0))
-        related = ttk.PanedWindow(self.workspace_tab, orient="horizontal")
-        related.pack(fill="both", expand=True, padx=6, pady=6)
-        target_panel = ttk.Frame(related)
-        toml_panel = ttk.Frame(related)
-        related.add(target_panel, weight=1)
-        related.add(toml_panel, weight=1)
-        ttk.Label(target_panel, text="Tracking targets for selected registered video").pack(anchor="w")
-        self.workspace_target_tree = self._tree(target_panel, ("cell", "analysis", "status"), selectmode="browse")
-        ttk.Label(toml_panel, text="Attached TOMLs / possible unattached TOMLs").pack(anchor="w")
-        self.workspace_toml_tree = self._tree(toml_panel, ("relationship", "toml_file", "evidence"), selectmode="browse")
 
     def _find_workspace(self) -> None:
         result = self._run(
@@ -307,18 +326,62 @@ class RemoteIntakeApp:
             return
         self.workspace_result = result
         self.workspace_rows.clear()
-        self._clear_tree(self.workspace_tree)
-        self._clear_tree(self.workspace_target_tree)
-        self._clear_tree(self.workspace_toml_tree)
+        self.workspace_node_candidates.clear()
+        for item in self.workspace_tree.get_children():
+            self.workspace_tree.delete(item)
         for row in result["candidates"]:
-            item = self._insert_tree_row(self.workspace_tree, (
-                row["candidate_status"], filename_for_display(row["video_path"]),
-                row["video_type"], row["match_evidence"],
-            ))
+            item = self.workspace_tree.insert(
+                "", "end", text=filename_for_display(row["video_path"]),
+                values=(row["candidate_status"], f"Type: {row['video_type']}", row["match_evidence"]),
+                open=True,
+            )
             self.workspace_rows[item] = row
+            self.workspace_node_candidates[item] = row
+            if not row.get("video_id"):
+                child = self.workspace_tree.insert(
+                    item, "end", text="Register this video to begin cell review", values=("NEXT STEP", "No target exists yet", "Discovery does not register a video"),
+                )
+                self.workspace_node_candidates[child] = row
+                continue
+            targets = [
+                target for target in result["targets"]
+                if target["video_id"] == row["video_id"]
+            ]
+            attached = {
+                version["tracking_target_id"]: version
+                for version in result["toml_versions"]
+            }
+            proposals: dict[str, list[dict[str, Any]]] = {}
+            for proposal in result.get("proposed_toml_matches", []):
+                proposals.setdefault(proposal["tracking_target_id"], []).append(proposal)
+            for target in targets:
+                target_item = self.workspace_tree.insert(
+                    item, "end", text=f"Cell {target['cell_label']}",
+                    values=(target["target_status"], target["analysis_type"], "registered tracking target"), open=True,
+                )
+                self.workspace_node_candidates[target_item] = row
+                version = attached.get(target["tracking_target_id"])
+                if version:
+                    child = self.workspace_tree.insert(
+                        target_item, "end", text=filename_for_display(version["toml_registry_path"]),
+                        values=("ATTACHED TOML", f"v{version['toml_version_number']}", "immutable registry copy"),
+                    )
+                    self.workspace_node_candidates[child] = row
+                elif proposals.get(target["tracking_target_id"]):
+                    for proposal in proposals[target["tracking_target_id"]]:
+                        child = self.workspace_tree.insert(
+                            target_item, "end", text=filename_for_display(proposal["toml_path"]),
+                            values=("PROPOSED TOML", proposal["confidence"], proposal["evidence"]),
+                        )
+                        self.workspace_node_candidates[child] = row
+                else:
+                    child = self.workspace_tree.insert(
+                        target_item, "end", text="No TOML linked or proposed", values=("NEEDS REVIEW", "", "Use Attach TOMLs only after inspection"),
+                    )
+                    self.workspace_node_candidates[child] = row
         self.workspace_summary.set(
-            f"{len(result['candidates'])} video candidate(s); {len(result['unattached_tomls'])} possible unattached TOML(s). Find is read-only.")
-        self.workspace_identity.set("Select one candidate to see its Firebird path and related records.")
+            f"{len(result['candidates'])} video candidate(s). Expand an MP4 to see each cell and its TOML status. Find is read-only.")
+        self.workspace_identity.set("Select an MP4 or any item beneath it to see the Firebird path.")
 
     def _scan_then_find_workspace(self) -> None:
         scan = self._run("Scanning approved Firebird roots…", lambda: self._require_service().scan_and_list())
@@ -329,40 +392,19 @@ class RemoteIntakeApp:
         selection = self.workspace_tree.selection()
         if len(selection) != 1:
             return
-        candidate = self.workspace_rows[selection[0]]
+        candidate = self.workspace_node_candidates[selection[0]]
         self.workspace_identity.set(
             f"MP4: {filename_for_display(candidate['video_path'])}\n"
             f"Firebird path: {candidate['video_path']}\n"
             f"Status: {candidate['candidate_status']} | Type: {candidate['video_type']} ({candidate['type_evidence']})"
         )
-        self._clear_tree(self.workspace_target_tree)
-        self._clear_tree(self.workspace_toml_tree)
-        video_id = candidate.get("video_id")
-        target_ids: set[str] = set()
-        if video_id:
-            for target in self.workspace_result.get("targets", []):
-                if target["video_id"] != video_id:
-                    continue
-                target_ids.add(target["tracking_target_id"])
-                self._insert_tree_row(self.workspace_target_tree, (
-                    target["cell_label"], target["analysis_type"], target["target_status"],
-                ))
-            for version in self.workspace_result.get("toml_versions", []):
-                if version["tracking_target_id"] in target_ids:
-                    self._insert_tree_row(self.workspace_toml_tree, (
-                        "attached", filename_for_display(version["toml_registry_path"]), "attached registry version",
-                    ))
-        for toml in self.workspace_result.get("unattached_tomls", []):
-            self._insert_tree_row(self.workspace_toml_tree, (
-                "possible only", filename_for_display(toml["toml_path"]), toml["match_evidence"],
-            ))
 
     def _continue_workspace_video(self) -> None:
         selection = self.workspace_tree.selection()
         if len(selection) != 1:
             messagebox.showinfo("Find session", "Select one video candidate first.")
             return
-        candidate = self.workspace_rows[selection[0]]
+        candidate = self.workspace_node_candidates[selection[0]]
         self._queue_video(candidate["video_path"])
         for item, row in self.intake_rows.items():
             if row["video_path"] == candidate["video_path"]:
@@ -423,6 +465,11 @@ class RemoteIntakeApp:
         ).pack(side="left", padx=6)
         ttk.Button(
             controls, text="Register selected", command=self._register_selected
+        ).pack(side="left", padx=6)
+        ttk.Button(
+            controls,
+            text="Unregister selected unused video…",
+            command=self._unregister_selected_video,
         ).pack(side="left", padx=6)
         ttk.Label(
             self.intake_tab,
@@ -561,6 +608,23 @@ class RemoteIntakeApp:
         ).pack(side="left", padx=5)
         ttk.Button(
             action_row,
+            text="Remove selected targets…",
+            command=self._void_selected_target,
+        ).pack(side="left", padx=5)
+        self.show_voided_targets = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            action_row,
+            text="Show removed",
+            variable=self.show_voided_targets,
+            command=self._refresh_targets,
+        ).pack(side="left", padx=5)
+        ttk.Button(
+            action_row,
+            text="Restore selected",
+            command=self._restore_selected_target,
+        ).pack(side="left", padx=5)
+        ttk.Button(
+            action_row,
             text="Export latest CSV",
             command=self._export_targets,
         ).pack(side="left")
@@ -576,7 +640,7 @@ class RemoteIntakeApp:
         self.existing_targets_tree = self._tree(
             controls_panel,
             ("cell_label", "analysis_type", "status", "target_id"),
-            selectmode="browse",
+            selectmode="extended",
         )
         self._load_layout_positions()
 
@@ -959,6 +1023,50 @@ class RemoteIntakeApp:
         self._apply_registration_results(selected, results)
         self.status.set(f"Registered {len(results)} video(s) on Firebird.")
 
+    def _unregister_selected_video(self) -> None:
+        try:
+            video = self._selected_registered_video()
+        except ValueError as error:
+            messagebox.showerror("Unregister video", str(error))
+            return
+        reason = simpledialog.askstring(
+            "Unregister unused video",
+            "Why should this MP4 return to the discovery queue?\n\n"
+            "The raw MP4 remains on Firebird. This is blocked if it has targets.",
+            parent=self.root,
+        )
+        if reason is None:
+            return
+        if not reason.strip():
+            messagebox.showerror("Unregister video", "A reason is required.")
+            return
+        if not messagebox.askyesno(
+            "Unregister unused video",
+            f"Return this video to the discovery queue?\n\n"
+            f"{filename_for_display(video['video_path'])}\n\n"
+            "The raw MP4 will not be changed.",
+        ):
+            return
+        result = self._run(
+            "Unregistering unused video on Firebird…",
+            lambda: self._require_service().unregister_video(
+                video["video_id"], reason=reason
+            ),
+        )
+        if result is None:
+            return
+        selected_item = self.intake_tree.selection()[0]
+        self.intake_rows[selected_item]["video_id"] = None
+        self._update_tree_row(
+            self.intake_tree,
+            selected_item,
+            (
+                video["video_type"], "Not registered",
+                filename_for_display(video["video_path"]), "",
+            ),
+        )
+        self.status.set("Video returned to discovery. Raw Firebird MP4 was untouched.")
+
     def _apply_registration_results(
         self, selected: list[str], results: list[dict[str, Any]]
     ) -> None:
@@ -1074,7 +1182,8 @@ class RemoteIntakeApp:
         result = self._run(
             "Loading existing targets from Firebird…",
             lambda: self._require_service().list_targets(
-                self._require_preview().video_id
+                self._require_preview().video_id,
+                include_voided=self.show_voided_targets.get(),
             ),
         )
         if result is None:
@@ -1091,8 +1200,72 @@ class RemoteIntakeApp:
                 ),
             )
         self.target_result.set(
-            f"{len(result)} existing target(s) for this Firebird video."
+            f"{len(result)} target(s) for this Firebird video."
         )
+
+    def _selected_target_ids(self) -> list[str]:
+        selection = self.existing_targets_tree.selection()
+        if not selection:
+            raise ValueError("Select one or more targets first.")
+        return [
+            str(self.existing_targets_tree.item(item, "values")[3])
+            for item in selection
+        ]
+
+    def _void_selected_target(self) -> None:
+        try:
+            target_ids = self._selected_target_ids()
+        except ValueError as error:
+            messagebox.showerror("Remove target", str(error))
+            return
+        reason = simpledialog.askstring(
+            "Remove selected target",
+            "Why should this cell be removed from active work?\n\n"
+            "This records an audited VOIDED status; it does not delete history.",
+            parent=self.root,
+        )
+        if reason is None:
+            return
+        if not reason.strip():
+            messagebox.showerror("Remove target", "A reason is required.")
+            return
+        result = self._run(
+            "Removing target from active work on Firebird…",
+            lambda: self._require_service().void_targets(
+                target_ids, reason=reason
+            ),
+        )
+        if result is not None:
+            self.target_result.set(
+                f"Removed {len(result['voided'])} target(s) from active work. "
+                "Use Show removed to inspect or restore them."
+            )
+            self._refresh_targets()
+
+    def _restore_selected_target(self) -> None:
+        try:
+            target_ids = self._selected_target_ids()
+        except ValueError as error:
+            messagebox.showerror("Restore target", str(error))
+            return
+        reason = simpledialog.askstring(
+            "Restore selected target", "Why should this target be restored?",
+            parent=self.root,
+        )
+        if reason is None:
+            return
+        if not reason.strip():
+            messagebox.showerror("Restore target", "A reason is required.")
+            return
+        result = self._run(
+            "Restoring target on Firebird…",
+            lambda: self._require_service().restore_targets(
+                target_ids, reason=reason
+            ),
+        )
+        if result is not None:
+            self.target_result.set(f"Restored {len(result['restored'])} target(s).")
+            self._refresh_targets()
 
     def _target_labels(self) -> list[str]:
         layout = self.target_layout.get()

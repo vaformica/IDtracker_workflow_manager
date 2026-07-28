@@ -795,6 +795,23 @@ def mark_video_discovery_registered(
         )
 
 
+def mark_video_discovery_unregistered(
+    database_path: str | Path,
+    *,
+    canonical_path: str | Path,
+) -> None:
+    """Return an inventory row to the explicit registration queue."""
+
+    initialize_discovery_schema(database_path)
+    with connect_database(database_path) as connection:
+        connection.execute(
+            "UPDATE file_discoveries SET discovery_status = 'DISCOVERED', "
+            "registered_video_id = NULL WHERE canonical_path = ? "
+            "AND file_kind = 'video'",
+            (str(Path(canonical_path).resolve(strict=False)),),
+        )
+
+
 def mark_toml_discovery_attached(
     database_path: str | Path,
     *,

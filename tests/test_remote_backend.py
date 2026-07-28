@@ -139,6 +139,33 @@ class RemoteBackendTest(unittest.TestCase):
             "ACTION_ERROR",
         )
 
+    def test_session_finder_proposes_toml_beneath_its_target(self) -> None:
+        video = self.video_root / "Camera_1_20260630_1342_FIGHT_ACT1.mp4"
+        video.write_bytes(b"video")
+        registered = self._request(
+            "register_video", {"video_path": str(video), "video_type": "fight"}
+        )["data"]
+        self.assertTrue(self._request("generate_still", {"video_id": registered["video_id"]})["ok"])
+        target = self._request(
+            "create_tracking_targets",
+            {"video_id": registered["video_id"], "cell_labels": ["A1"], "analysis_type": "fight"},
+        )["data"]["created"][0]
+        toml = self.toml_root / "Camera_1_20260630_1342_FIGHT_ACT1_A1.toml"
+        toml.write_text(f'video_path = "{video}"\n', encoding="utf-8")
+        self.assertTrue(self._request("scan_files", {})["ok"])
+
+        workspace = self._request(
+            "find_session_workspace",
+            {"date": "20260630", "act": "ACT1", "video_type": "fight"},
+        )
+
+        self.assertTrue(workspace["ok"])
+        proposals = workspace["data"]["proposed_toml_matches"]
+        self.assertEqual(len(proposals), 1)
+        self.assertEqual(proposals[0]["tracking_target_id"], target["tracking_target_id"])
+        self.assertEqual(proposals[0]["cell_label"], "A1")
+        self.assertIn("exact registered video path", proposals[0]["evidence"])
+
     def test_register_and_generate_still_use_server_identity_and_hash(self) -> None:
         video = self.video_root / "fight.mp4"
         video.touch()
@@ -244,6 +271,51 @@ class RemoteBackendTest(unittest.TestCase):
             after_registration["data"]["discoveries"],
             [],
         )
+
+    def test_unregistration_and_target_removal_preserve_audit_history(self) -> None:
+        unused = self.video_root / "wrong_file.mp4"
+        unused.touch()
+        self.assertTrue(self._request("scan_files", {})["ok"])
+        registered_unused = self._request(
+            "register_video", {"video_path": str(unused), "video_type": "fight"}
+        )["data"]
+        unregistered = self._request(
+            "unregister_video",
+            {"video_id": registered_unused["video_id"], "reason": "wrong camera file"},
+        )
+        self.assertTrue(unregistered["ok"])
+        self.assertEqual(unregistered["data"]["status"], "UNREGISTERED")
+        self.assertEqual(self._request("list_videos", {})["data"]["videos"], [])
+        self.assertEqual(
+            self._request("list_discoveries", {"file_kind": "video"})["data"]["discoveries"][0]["canonical_path"],
+            str(unused),
+        )
+
+        video = self.video_root / "remove_cell.mp4"
+        video.write_bytes(b"video")
+        registered = self._request(
+            "register_video", {"video_path": str(video), "video_type": "fight"}
+        )["data"]
+        self.assertTrue(self._request("generate_still", {"video_id": registered["video_id"]})["ok"])
+        created = self._request(
+            "create_tracking_targets",
+            {"video_id": registered["video_id"], "cell_labels": ["A1"], "analysis_type": "fight"},
+        )["data"]["created"][0]
+        removed = self._request(
+            "void_tracking_targets",
+            {"tracking_target_ids": [created["tracking_target_id"]], "reason": "cell is empty"},
+        )
+        self.assertTrue(removed["ok"])
+        self.assertEqual(removed["data"]["voided"][0]["target_status"], "VOIDED")
+        visible = self._request(
+            "list_tracking_targets", {"video_id": registered["video_id"]},
+        )
+        self.assertEqual(visible["data"]["targets"], [])
+        restored = self._request(
+            "restore_tracking_targets",
+            {"tracking_target_ids": [created["tracking_target_id"]], "reason": "cell confirmed"},
+        )
+        self.assertTrue(restored["ok"])
 
     def test_duplicate_safe_target_creation_exports_latest_csv(self) -> None:
         video = self.video_root / "fight.mp4"

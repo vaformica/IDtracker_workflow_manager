@@ -21,6 +21,7 @@ from .discovery import (
     initialize_discovery_schema,
     list_discoveries,
     mark_video_discovery_registered,
+    mark_video_discovery_unregistered,
     mark_toml_discovery_attached,
     scan_discovery_roots,
 )
@@ -42,7 +43,10 @@ from .registry import (
     list_tracking_targets,
     record_still_failure,
     record_still_success,
+    restore_tracking_targets,
+    unregister_video,
     upsert_video,
+    void_tracking_targets,
 )
 from .stills import StillGenerationError, generate_still_png
 from .toml_workflow import (
@@ -259,7 +263,8 @@ class FirebirdBackend:
             self.config.database_path
         ) as connection:
             rows = connection.execute(
-                "SELECT * FROM videos ORDER BY video_path"
+                "SELECT * FROM videos WHERE registration_status = 'REGISTERED' "
+                "ORDER BY video_path"
             ).fetchall()
         return {"videos": [dict(row) for row in rows]}
 
@@ -298,7 +303,10 @@ class FirebirdBackend:
         """
 
         if not self.config.database_path.is_file():
-            return {"candidates": [], "targets": [], "toml_versions": [], "unattached_tomls": []}
+            return {
+                "candidates": [], "targets": [], "toml_versions": [],
+                "unattached_tomls": [], "proposed_toml_matches": [],
+            }
         date_token = self._session_date_token(date)
         normalized_act = act.strip().upper() if act and act.strip() else None
         normalized_type = video_type.strip().lower() if video_type and video_type.strip() else None
@@ -336,7 +344,8 @@ class FirebirdBackend:
                     "ORDER BY canonical_path"
                 ).fetchall()]
             targets = [dict(row) for row in connection.execute(
-                "SELECT * FROM tracking_targets ORDER BY video_path, cell_label, analysis_type"
+                "SELECT * FROM tracking_targets WHERE target_status != 'VOIDED' "
+                "ORDER BY video_path, cell_label, analysis_type"
             ).fetchall()]
             toml_exists = connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'toml_versions'"
@@ -404,11 +413,32 @@ class FirebirdBackend:
             for row in unattached_tomls
             if matches(row["canonical_path"], self._provisional_video_type(row["canonical_path"]))
         ]
+        proposed_toml_matches: list[dict[str, Any]] = []
+        for toml in possible_unattached:
+            try:
+                suggestions = suggest_target_matches(
+                    self.config.database_path, toml["toml_path"]
+                )
+            except (OSError, ValueError):
+                continue
+            for suggestion in suggestions:
+                if suggestion["tracking_target_id"] not in selected_target_ids:
+                    continue
+                proposed_toml_matches.append(
+                    {
+                        "toml_path": toml["toml_path"],
+                        "tracking_target_id": suggestion["tracking_target_id"],
+                        "cell_label": suggestion["cell_label"],
+                        "confidence": suggestion["match_confidence"],
+                        "evidence": suggestion["match_evidence"],
+                    }
+                )
         return {
             "candidates": candidates,
             "targets": workspace_targets,
             "toml_versions": workspace_tomls,
             "unattached_tomls": possible_unattached,
+            "proposed_toml_matches": proposed_toml_matches,
         }
 
     def scan_files(self) -> dict[str, Any]:
@@ -574,15 +604,115 @@ class FirebirdBackend:
             "output_hash": output_hash,
         }
 
-    def list_targets(self, *, video_id: str | None = None) -> dict[str, Any]:
+    def list_targets(
+        self, *, video_id: str | None = None, include_voided: bool = False
+    ) -> dict[str, Any]:
         if not self.config.database_path.is_file():
             return {"targets": []}
         with self._lock():
             initialize_database(self.config.database_path)
             targets = list_tracking_targets(
-                self.config.database_path, video_id=video_id
+                self.config.database_path,
+                video_id=video_id,
+                include_voided=include_voided,
             )
         return {"targets": targets}
+
+    def unregister_registered_video(
+        self, *, video_id: str, reason: str
+    ) -> dict[str, Any]:
+        authenticated_user = self.user_provider()
+        with self._lock():
+            initialize_database(self.config.database_path)
+            result = unregister_video(
+                self.config.database_path,
+                video_id,
+                reason=reason,
+                created_by=authenticated_user,
+            )
+            mark_video_discovery_unregistered(
+                self.config.database_path,
+                canonical_path=result["video"]["video_path"],
+            )
+            self._audit(
+                action="unregister_video",
+                details={
+                    "video_id": video_id,
+                    "video_path": result["video"]["video_path"],
+                    "reason": reason,
+                    "status": result["status"],
+                },
+                authenticated_user=authenticated_user,
+            )
+        return result
+
+    def void_targets(
+        self, *, tracking_target_ids: list[str], reason: str
+    ) -> dict[str, Any]:
+        authenticated_user = self.user_provider()
+        with self._lock():
+            initialize_database(self.config.database_path)
+            result = void_tracking_targets(
+                self.config.database_path,
+                tracking_target_ids,
+                reason=reason,
+                created_by=authenticated_user,
+            )
+            output_path = export_tracking_targets_csv(
+                self.config.database_path,
+                self.config.exports_directory / "tracking_targets_latest.csv",
+            )
+            output_hash = sha256_file(output_path)
+            self._audit(
+                action="void_tracking_targets",
+                details={
+                    "tracking_target_ids": tracking_target_ids,
+                    "reason": reason,
+                    "voided_target_ids": [
+                        row["tracking_target_id"] for row in result["voided"]
+                    ],
+                    "already_voided_target_ids": [
+                        row["tracking_target_id"]
+                        for row in result["already_voided"]
+                    ],
+                    "export_path": str(output_path),
+                    "export_hash": output_hash,
+                },
+                authenticated_user=authenticated_user,
+            )
+        return {**result, "export_path": str(output_path), "export_hash": output_hash}
+
+    def restore_targets(
+        self, *, tracking_target_ids: list[str], reason: str
+    ) -> dict[str, Any]:
+        authenticated_user = self.user_provider()
+        with self._lock():
+            initialize_database(self.config.database_path)
+            result = restore_tracking_targets(
+                self.config.database_path,
+                tracking_target_ids,
+                reason=reason,
+                created_by=authenticated_user,
+            )
+            output_path = export_tracking_targets_csv(
+                self.config.database_path,
+                self.config.exports_directory / "tracking_targets_latest.csv",
+            )
+            output_hash = sha256_file(output_path)
+            self._audit(
+                action="restore_tracking_targets",
+                details={
+                    "tracking_target_ids": tracking_target_ids,
+                    "reason": reason,
+                    "restored_target_ids": [
+                        row["tracking_target_id"] for row in result["restored"]
+                    ],
+                    "export_path": str(output_path),
+                    "export_hash": output_hash,
+                },
+                authenticated_user=authenticated_user,
+            )
+        return {**result, "export_path": str(output_path), "export_hash": output_hash}
 
     def create_targets(
         self,
@@ -988,12 +1118,55 @@ class FirebirdBackend:
             return self.export_videos()
         if action == "list_tracking_targets":
             self._require_parameters(
-                action, parameters, allowed=frozenset({"video_id"})
+                action,
+                parameters,
+                allowed=frozenset({"video_id", "include_voided"}),
             )
             video_id = parameters.get("video_id")
             if video_id is not None and not isinstance(video_id, str):
                 raise ProtocolError("video_id must be a string or null")
-            return self.list_targets(video_id=video_id)
+            include_voided = parameters.get("include_voided", False)
+            if not isinstance(include_voided, bool):
+                raise ProtocolError("include_voided must be a boolean")
+            return self.list_targets(
+                video_id=video_id, include_voided=include_voided
+            )
+        if action == "unregister_video":
+            self._require_parameters(
+                action,
+                parameters,
+                allowed=frozenset({"video_id", "reason"}),
+                required=frozenset({"video_id", "reason"}),
+            )
+            if not isinstance(parameters["video_id"], str):
+                raise ProtocolError("video_id must be a string")
+            if not isinstance(parameters["reason"], str):
+                raise ProtocolError("reason must be a string")
+            return self.unregister_registered_video(
+                video_id=parameters["video_id"], reason=parameters["reason"]
+            )
+        if action in {"void_tracking_targets", "restore_tracking_targets"}:
+            self._require_parameters(
+                action,
+                parameters,
+                allowed=frozenset({"tracking_target_ids", "reason"}),
+                required=frozenset({"tracking_target_ids", "reason"}),
+            )
+            target_ids = parameters["tracking_target_ids"]
+            reason = parameters["reason"]
+            if not isinstance(target_ids, list) or any(
+                not isinstance(value, str) for value in target_ids
+            ):
+                raise ProtocolError("tracking_target_ids must be a list of strings")
+            if not isinstance(reason, str):
+                raise ProtocolError("reason must be a string")
+            if action == "void_tracking_targets":
+                return self.void_targets(
+                    tracking_target_ids=target_ids, reason=reason
+                )
+            return self.restore_targets(
+                tracking_target_ids=target_ids, reason=reason
+            )
         if action == "create_tracking_targets":
             self._require_parameters(
                 action,

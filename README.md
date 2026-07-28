@@ -81,9 +81,12 @@ still PNGs into a disposable local cache, and display them for cell selection.
 Target creation and every authoritative database mutation will run on
 Firebird. Mac cache paths will never become registry identity.
 
-The next implementation unit after this is **Stage 9: Target Correction And
-Still Review Performance**. It will add audited correction of accidental target
-selection and cache-first still viewing; it will not delete scientific history.
+Stage 9 replaces the separate “New files” table with a
+nested Session Finder tree (MP4 -> cells -> TOMLs), reuses verified stills
+before ffmpeg, and adds audited removal/restoration of mistaken targets plus
+unregistration of unused videos. Neither action deletes a raw Firebird file or
+scientific history. The next implementation unit is Stage 10: IDtracker Run
+Manager.
 
 ## Setup
 
@@ -137,6 +140,9 @@ response. Supported actions through Stage 8 are:
 - `register_video`
 - `list_videos`
 - `find_session_workspace`
+- `unregister_video`
+- `void_tracking_targets`
+- `restore_tracking_targets`
 - `generate_still`
 - `get_still_status`
 - `export_videos`

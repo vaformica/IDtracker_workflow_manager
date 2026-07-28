@@ -439,11 +439,16 @@ Deliverables:
 
 ## Stage 9: Target Correction And Still Review Performance
 
-Goal: make routine cell review fast and let operators correct mistaken target
-selections without erasing history.
+Goal: make the routine session workflow visual and fast, while letting
+operators correct mistaken video or target selections without erasing history.
+
+Implementation status: completed.
 
 Deliverables:
 
+- Replace the separate “New files” queue with a primary nested session tree:
+  MP4 -> occupied-cell targets -> attached or proposed TOMLs. Discovery scan is
+  a refresh action within this workspace, not a separate operator workflow.
 - Reuse a verified existing still before requesting ffmpeg; show generation
   state and offer a deliberate regenerate action.
 - A small preview suitable for rapid cell review, while retaining an explicit
@@ -452,6 +457,9 @@ Deliverables:
   Never hard-delete a target; block or clearly warn when downstream runs or
   decisions exist.
 - Workspace-first controls for occupied-cell selection and correction.
+- Append-only video registration history and a reasoned UNREGISTER workflow for
+  unused videos only. Raw MP4s remain untouched and videos with targets cannot
+  be unregistered.
 - Tests, documentation, and a Git commit.
 
 ## Stage 10: IDtracker Run Manager
@@ -588,7 +596,7 @@ Requirements:
 
 Use a new chat for implementation once ready.
 
-Stages 0 through 8 are complete. The next implementation unit is Stage 9.
+Stages 0 through 9 are complete. The next implementation unit is Stage 10.
 Point Codex to:
 
 ```text

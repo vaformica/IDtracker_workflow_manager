@@ -93,6 +93,8 @@ class FakeTransport:
                 "still_frame_number": 2000,
                 "still_generation_status": "SUCCESS",
             }
+        if action == "get_still_status":
+            return {"still_generation_status": "NOT_ATTEMPTED"}
         if action == "list_directory":
             return {"path": None, "entries": []}
         if action == "find_session_workspace":

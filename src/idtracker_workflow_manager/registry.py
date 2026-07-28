@@ -20,6 +20,7 @@ VIDEO_EXPORT_COLUMNS = (
     "video_stem",
     "video_type",
     "video_type_source",
+    "registration_status",
     "camera",
     "camera_id",
     "recording_date",
@@ -64,6 +65,7 @@ CREATE TABLE IF NOT EXISTS videos (
     video_type TEXT NOT NULL
         CHECK (video_type IN ('ba', 'fight', 'other', 'unknown')),
     video_type_source TEXT NOT NULL,
+    registration_status TEXT NOT NULL DEFAULT 'REGISTERED',
     camera TEXT,
     camera_id TEXT,
     recording_date TEXT,
@@ -105,9 +107,33 @@ CREATE TABLE IF NOT EXISTS tracking_targets (
     FOREIGN KEY (video_id) REFERENCES videos(video_id),
     UNIQUE (video_id, cell_label, analysis_type)
 );
+
+CREATE TABLE IF NOT EXISTS target_status_history (
+    target_status_event_id TEXT PRIMARY KEY,
+    tracking_target_id TEXT NOT NULL,
+    previous_target_status TEXT NOT NULL,
+    new_target_status TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    FOREIGN KEY (tracking_target_id)
+        REFERENCES tracking_targets(tracking_target_id)
+);
+
+CREATE TABLE IF NOT EXISTS video_registration_history (
+    video_registration_event_id TEXT PRIMARY KEY,
+    video_id TEXT NOT NULL,
+    previous_registration_status TEXT NOT NULL,
+    new_registration_status TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    FOREIGN KEY (video_id) REFERENCES videos(video_id)
+);
 """
 
 _VIDEO_COLUMN_MIGRATIONS = {
+    "registration_status": "TEXT NOT NULL DEFAULT 'REGISTERED'",
     "still_hash": "TEXT",
     "still_generation_status": (
         "TEXT NOT NULL DEFAULT 'NOT_ATTEMPTED'"
@@ -238,6 +264,7 @@ def upsert_video(
                 video_stem = excluded.video_stem,
                 video_type = excluded.video_type,
                 video_type_source = excluded.video_type_source,
+                registration_status = 'REGISTERED',
                 updated_at = excluded.updated_at,
                 notes = COALESCE(excluded.notes, videos.notes)
             """,
@@ -260,6 +287,63 @@ def upsert_video(
 
     assert row is not None
     return row
+
+
+def unregister_video(
+    database_path: str | Path,
+    video_id: str,
+    *,
+    reason: str,
+    created_by: str,
+) -> dict[str, Any]:
+    """Return an unused video to discovery without touching the source file."""
+
+    if not video_id.strip():
+        raise ValueError("video_id must not be empty")
+    normalized_reason = reason.strip()
+    if not normalized_reason:
+        raise ValueError("an unregistration reason is required")
+    if not created_by.strip():
+        raise ValueError("created_by must not be empty")
+    timestamp = _utc_now()
+    with connect_database(database_path) as connection:
+        video = connection.execute(
+            "SELECT * FROM videos WHERE video_id = ?", (video_id,)
+        ).fetchone()
+        if video is None:
+            raise ValueError(f"unknown video_id: {video_id}")
+        target_count = connection.execute(
+            "SELECT COUNT(*) FROM tracking_targets WHERE video_id = ?",
+            (video_id,),
+        ).fetchone()[0]
+        if target_count:
+            raise ValueError(
+                "cannot unregister a video that has tracking targets; "
+                "remove incorrect unused targets first"
+            )
+        if video["registration_status"] == "UNREGISTERED":
+            return {"status": "ALREADY_UNREGISTERED", "video": dict(video)}
+        connection.execute(
+            "UPDATE videos SET registration_status = 'UNREGISTERED', "
+            "updated_at = ? WHERE video_id = ?",
+            (timestamp, video_id),
+        )
+        connection.execute(
+            "INSERT INTO video_registration_history ("
+            "video_registration_event_id, video_id, "
+            "previous_registration_status, new_registration_status, reason, "
+            "created_at, created_by) VALUES (?, ?, ?, 'UNREGISTERED', ?, ?, ?)",
+            (
+                f"video_registration_{uuid.uuid4().hex}", video_id,
+                video["registration_status"], normalized_reason, timestamp,
+                created_by.strip(),
+            ),
+        )
+        updated = connection.execute(
+            "SELECT * FROM videos WHERE video_id = ?", (video_id,)
+        ).fetchone()
+    assert updated is not None
+    return {"status": "UNREGISTERED", "video": dict(updated)}
 
 
 def record_still_success(
@@ -531,20 +615,184 @@ def list_tracking_targets(
     database_path: str | Path,
     *,
     video_id: str | None = None,
+    include_voided: bool = False,
 ) -> list[dict[str, Any]]:
-    """List current target rows, optionally limited to one registered video."""
+    """List current targets, hiding audited removals unless requested."""
 
     query = "SELECT * FROM tracking_targets"
-    parameters: tuple[str, ...] = ()
+    clauses: list[str] = []
+    parameters: list[str] = []
     if video_id is not None:
         if not video_id.strip():
             raise ValueError("video_id must not be empty")
-        query += " WHERE video_id = ?"
-        parameters = (video_id,)
+        clauses.append("video_id = ?")
+        parameters.append(video_id)
+    if not include_voided:
+        clauses.append("target_status != 'VOIDED'")
+    if clauses:
+        query += " WHERE " + " AND ".join(clauses)
     query += " ORDER BY video_path, cell_label, analysis_type"
     with connect_database(database_path) as connection:
         rows = connection.execute(query, parameters).fetchall()
     return [dict(row) for row in rows]
+
+
+def _target_has_downstream_records(target: sqlite3.Row) -> bool:
+    """Return whether later-stage scientific output already references target."""
+
+    return bool(
+        target["current_idtracker_run_id"]
+        or target["current_postprocessing_run_id"]
+        or target["current_qc_decision_id"]
+        or target["final_approved"]
+    )
+
+
+def void_tracking_targets(
+    database_path: str | Path,
+    tracking_target_ids: list[str],
+    *,
+    reason: str,
+    created_by: str,
+) -> dict[str, list[dict[str, Any]]]:
+    """Remove unused targets from active work while preserving their history."""
+
+    target_ids = [target_id.strip() for target_id in tracking_target_ids]
+    if not target_ids or any(not target_id for target_id in target_ids):
+        raise ValueError("select at least one tracking target")
+    if len(target_ids) != len(set(target_ids)):
+        raise ValueError("tracking target IDs contain duplicates")
+    normalized_reason = reason.strip()
+    if not normalized_reason:
+        raise ValueError("a removal reason is required")
+    if not created_by.strip():
+        raise ValueError("created_by must not be empty")
+
+    changed: list[dict[str, Any]] = []
+    already_voided: list[dict[str, Any]] = []
+    timestamp = _utc_now()
+    with connect_database(database_path) as connection:
+        rows = []
+        for target_id in target_ids:
+            target = connection.execute(
+                "SELECT * FROM tracking_targets WHERE tracking_target_id = ?",
+                (target_id,),
+            ).fetchone()
+            if target is None:
+                raise ValueError(f"unknown tracking_target_id: {target_id}")
+            if _target_has_downstream_records(target):
+                raise ValueError(
+                    "cannot remove a target with IDtracker, post-processing, "
+                    "QC, or final-approved records: " + target_id
+                )
+            rows.append(target)
+        for target in rows:
+            if target["target_status"] == "VOIDED":
+                already_voided.append(dict(target))
+                continue
+            connection.execute(
+                "UPDATE tracking_targets SET target_status = 'VOIDED', "
+                "updated_at = ? WHERE tracking_target_id = ?",
+                (timestamp, target["tracking_target_id"]),
+            )
+            connection.execute(
+                "INSERT INTO target_status_history ("
+                "target_status_event_id, tracking_target_id, "
+                "previous_target_status, new_target_status, reason, "
+                "created_at, created_by) VALUES (?, ?, ?, 'VOIDED', ?, ?, ?)",
+                (
+                    f"target_status_{uuid.uuid4().hex}",
+                    target["tracking_target_id"],
+                    target["target_status"],
+                    normalized_reason,
+                    timestamp,
+                    created_by.strip(),
+                ),
+            )
+            changed.append(
+                dict(
+                    connection.execute(
+                        "SELECT * FROM tracking_targets WHERE "
+                        "tracking_target_id = ?",
+                        (target["tracking_target_id"],),
+                    ).fetchone()
+                )
+            )
+    return {"voided": changed, "already_voided": already_voided}
+
+
+def restore_tracking_targets(
+    database_path: str | Path,
+    tracking_target_ids: list[str],
+    *,
+    reason: str,
+    created_by: str,
+) -> dict[str, list[dict[str, Any]]]:
+    """Restore audited removals to the status they had before removal."""
+
+    target_ids = [target_id.strip() for target_id in tracking_target_ids]
+    if not target_ids or any(not target_id for target_id in target_ids):
+        raise ValueError("select at least one tracking target")
+    if len(target_ids) != len(set(target_ids)):
+        raise ValueError("tracking target IDs contain duplicates")
+    normalized_reason = reason.strip()
+    if not normalized_reason:
+        raise ValueError("a restoration reason is required")
+    if not created_by.strip():
+        raise ValueError("created_by must not be empty")
+
+    restored: list[dict[str, Any]] = []
+    not_voided: list[dict[str, Any]] = []
+    timestamp = _utc_now()
+    with connect_database(database_path) as connection:
+        for target_id in target_ids:
+            target = connection.execute(
+                "SELECT * FROM tracking_targets WHERE tracking_target_id = ?",
+                (target_id,),
+            ).fetchone()
+            if target is None:
+                raise ValueError(f"unknown tracking_target_id: {target_id}")
+            if target["target_status"] != "VOIDED":
+                not_voided.append(dict(target))
+                continue
+            prior_event = connection.execute(
+                "SELECT previous_target_status FROM target_status_history "
+                "WHERE tracking_target_id = ? AND new_target_status = 'VOIDED' "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (target_id,),
+            ).fetchone()
+            if prior_event is None:
+                raise ValueError("cannot restore target without removal history: " + target_id)
+            restored_status = prior_event["previous_target_status"]
+            connection.execute(
+                "UPDATE tracking_targets SET target_status = ?, updated_at = ? "
+                "WHERE tracking_target_id = ?",
+                (restored_status, timestamp, target_id),
+            )
+            connection.execute(
+                "INSERT INTO target_status_history ("
+                "target_status_event_id, tracking_target_id, "
+                "previous_target_status, new_target_status, reason, "
+                "created_at, created_by) VALUES (?, ?, 'VOIDED', ?, ?, ?, ?)",
+                (
+                    f"target_status_{uuid.uuid4().hex}",
+                    target_id,
+                    restored_status,
+                    normalized_reason,
+                    timestamp,
+                    created_by.strip(),
+                ),
+            )
+            restored.append(
+                dict(
+                    connection.execute(
+                        "SELECT * FROM tracking_targets WHERE "
+                        "tracking_target_id = ?",
+                        (target_id,),
+                    ).fetchone()
+                )
+            )
+    return {"restored": restored, "not_voided": not_voided}
 
 
 def _export_query(

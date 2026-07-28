@@ -20,7 +20,11 @@ from idtracker_workflow_manager.registry import (
     generate_tracking_target_id,
     generate_video_id,
     initialize_database,
+    list_tracking_targets,
+    restore_tracking_targets,
+    unregister_video,
     upsert_video,
+    void_tracking_targets,
 )
 
 
@@ -47,7 +51,15 @@ class RegistryTest(unittest.TestCase):
                 "PRAGMA foreign_key_list(tracking_targets)"
             ).fetchall()
 
-        self.assertEqual(tables, {"videos", "tracking_targets"})
+        self.assertEqual(
+            tables,
+            {
+                "videos",
+                "tracking_targets",
+                "target_status_history",
+                "video_registration_history",
+            },
+        )
         self.assertTrue(
             any(
                 foreign_key[2] == "videos"
@@ -220,6 +232,42 @@ class RegistryTest(unittest.TestCase):
             target["tracking_target_id"],
         )
         self.assertEqual(target_rows[0]["final_approved"], "0")
+
+    def test_target_void_restore_and_video_unregistration_are_audited(self) -> None:
+        video = upsert_video(
+            self.database, self.root / "fight.mp4", video_type="fight", created_by="tester"
+        )
+        target = create_tracking_target(
+            self.database, video["video_id"], "A1", "fight", created_by="tester"
+        )
+        voided = void_tracking_targets(
+            self.database, [target["tracking_target_id"]],
+            reason="cell is empty", created_by="tester",
+        )
+        self.assertEqual(voided["voided"][0]["target_status"], "VOIDED")
+        self.assertEqual(list_tracking_targets(self.database), [])
+        self.assertEqual(len(list_tracking_targets(self.database, include_voided=True)), 1)
+        restored = restore_tracking_targets(
+            self.database, [target["tracking_target_id"]],
+            reason="cell confirmed occupied", created_by="tester",
+        )
+        self.assertEqual(restored["restored"][0]["target_status"], "TARGET_CREATED")
+        with self.assertRaisesRegex(ValueError, "tracking targets"):
+            unregister_video(
+                self.database, video["video_id"], reason="wrong file", created_by="tester"
+            )
+        unused = upsert_video(
+            self.database, self.root / "unused.mp4", video_type="fight", created_by="tester"
+        )
+        result = unregister_video(
+            self.database, unused["video_id"], reason="wrong file", created_by="tester"
+        )
+        self.assertEqual(result["status"], "UNREGISTERED")
+        with sqlite3.connect(self.database) as connection:
+            event_count = connection.execute(
+                "SELECT COUNT(*) FROM target_status_history"
+            ).fetchone()[0]
+        self.assertEqual(event_count, 2)
 
 
 if __name__ == "__main__":
