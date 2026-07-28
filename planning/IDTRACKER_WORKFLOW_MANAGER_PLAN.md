@@ -743,12 +743,11 @@ Initial implementation should be simple:
 - show a checklist of expected cells based on video type;
 - user checks occupied cells.
 
-The repository does not yet contain an authoritative mapping from the 20 BA or
-12 fight visual positions to cell labels. Display numbered positions, require
-an explicit label for every selected position, and reject missing or duplicate
-labels. Do not silently encode a guessed grid orientation into target identity.
-Both the cached still and authoritative Firebird still must match their
-recorded SHA-256 hashes when targets are submitted.
+The authoritative mapping is BA A1–A5 through D1–D5 (20 total) and fight
+A1–A4 through C1–C4 (12 total). Prepopulate those labels, provide Check all
+and Uncheck all controls, and reject missing or duplicate labels. Both the
+cached still and authoritative Firebird still must match their recorded
+SHA-256 hashes when targets are submitted.
 
 Later implementation can add:
 

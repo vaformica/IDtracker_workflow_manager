@@ -58,7 +58,7 @@ class MacOSBuildTest(unittest.TestCase):
             self.assertTrue(package.is_file())
             with plist_path.open("rb") as input_file:
                 plist = plistlib.load(input_file)
-            self.assertEqual(plist["CFBundleShortVersionString"], "0.7.0")
+            self.assertEqual(plist["CFBundleShortVersionString"], "0.7.1")
 
     def test_release_builder_fails_clearly_without_build_dependency(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

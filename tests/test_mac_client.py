@@ -16,7 +16,10 @@ from idtracker_workflow_manager.mac_client import (
     ConnectionProfile,
     ConnectionProfileStore,
     DisposableStillCache,
+    filename_for_display,
+    layout_position_labels,
     RemoteIntakeService,
+    table_row_matches_query,
     VideoRegistration,
     find_local_tomls,
     layout_position_count,
@@ -310,6 +313,23 @@ class MacClientTest(unittest.TestCase):
     def test_layout_positions_require_explicit_unique_labels(self) -> None:
         self.assertEqual(layout_position_count("ba"), 20)
         self.assertEqual(layout_position_count("fight"), 12)
+        self.assertEqual(
+            layout_position_labels("ba"),
+            (
+                "A1", "A2", "A3", "A4", "A5",
+                "B1", "B2", "B3", "B4", "B5",
+                "C1", "C2", "C3", "C4", "C5",
+                "D1", "D2", "D3", "D4", "D5",
+            ),
+        )
+        self.assertEqual(
+            layout_position_labels("fight"),
+            (
+                "A1", "A2", "A3", "A4",
+                "B1", "B2", "B3", "B4",
+                "C1", "C2", "C3", "C4",
+            ),
+        )
         self.assertEqual(layout_position_count("other"), 0)
         with self.assertRaisesRegex(ValueError, "position 1"):
             selected_position_labels([(True, ""), (False, "")])
@@ -318,6 +338,21 @@ class MacClientTest(unittest.TestCase):
         self.assertEqual(
             selected_position_labels([(True, "b3"), (False, "")]),
             ["B3"],
+        )
+
+    def test_filename_display_and_table_search_are_compact(self) -> None:
+        self.assertEqual(
+            filename_for_display("/firebird/videos/fight.mp4"),
+            "fight.mp4",
+        )
+        self.assertTrue(
+            table_row_matches_query(("fight.mp4", "Registered"), "fight")
+        )
+        self.assertTrue(
+            table_row_matches_query(("fight.mp4", "Registered"), "REGISTER")
+        )
+        self.assertFalse(
+            table_row_matches_query(("fight.mp4", "Registered"), "ba")
         )
 
     def test_remote_target_workflow_never_submits_cache_path(self) -> None:

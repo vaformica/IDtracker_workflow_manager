@@ -18,8 +18,11 @@ from .mac_client import (
     default_cache_directory,
     default_profile_path,
     find_local_tomls,
+    filename_for_display,
     layout_position_count,
+    layout_position_labels,
     selected_position_labels,
+    table_row_matches_query,
 )
 
 
@@ -43,10 +46,15 @@ class RemoteIntakeApp:
         self.current_preview_video_id: str | None = None
         self.current_preview: StillPreview | None = None
         self.toml_sources: dict[str, dict[str, Any]] = {}
+        self.discovery_rows: dict[str, dict[str, Any]] = {}
+        self._tree_search_state: dict[str, dict[str, Any]] = {}
         self.current_toml_inspection: dict[str, Any] | None = None
         self.position_variables: list[
             tuple[tk.BooleanVar, tk.StringVar]
         ] = []
+        self.selected_video_name = tk.StringVar(
+            value="Selected video: choose a row below."
+        )
 
         root.title("IDtracker Workflow Manager")
         root.geometry("1180x820")
@@ -119,8 +127,23 @@ class RemoteIntakeApp:
         *,
         selectmode: str = "extended",
     ) -> ttk.Treeview:
+        frame = ttk.Frame(parent)
+        frame.pack(fill="both", expand=True, padx=6, pady=6)
+        search_row = ttk.Frame(frame)
+        search_row.grid(row=0, column=0, columnspan=2, sticky="ew")
+        search_variable = tk.StringVar()
+        ttk.Label(search_row, text="Search:").pack(side="left")
+        ttk.Entry(search_row, textvariable=search_variable, width=36).pack(
+            side="left", fill="x", expand=True, padx=(4, 0)
+        )
+        table_frame = ttk.Frame(frame)
+        table_frame.grid(row=1, column=0, columnspan=2, sticky="nsew", pady=(4, 0))
+        frame.rowconfigure(1, weight=1)
+        frame.columnconfigure(0, weight=1)
+        table_frame.rowconfigure(0, weight=1)
+        table_frame.columnconfigure(0, weight=1)
         tree = ttk.Treeview(
-            parent,
+            table_frame,
             columns=columns,
             show="headings",
             selectmode=selectmode,
@@ -128,8 +151,80 @@ class RemoteIntakeApp:
         for column in columns:
             tree.heading(column, text=column.replace("_", " ").title())
             tree.column(column, width=180, stretch=True)
-        tree.pack(fill="both", expand=True, padx=6, pady=6)
+        vertical = ttk.Scrollbar(
+            table_frame, orient="vertical", command=tree.yview
+        )
+        horizontal = ttk.Scrollbar(
+            table_frame, orient="horizontal", command=tree.xview
+        )
+        tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        tree.grid(row=0, column=0, sticky="nsew")
+        vertical.grid(row=0, column=1, sticky="ns")
+        horizontal.grid(row=1, column=0, sticky="ew")
+        self._tree_search_state[str(tree)] = {
+            "query": search_variable,
+            "rows": [],
+        }
+        search_variable.trace_add(
+            "write", lambda *_: self._filter_tree(tree)
+        )
         return tree
+
+    def _clear_tree(self, tree: ttk.Treeview) -> None:
+        """Remove every row, including rows hidden by a table search."""
+
+        state = self._tree_search_state[str(tree)]
+        for item, _ in state["rows"]:
+            if tree.exists(item):
+                tree.delete(item)
+        state["rows"].clear()
+
+    def _insert_tree_row(
+        self, tree: ttk.Treeview, values: tuple[object, ...]
+    ) -> str:
+        """Insert a searchable row and apply the current table filter."""
+
+        item = tree.insert("", "end", values=values)
+        self._tree_search_state[str(tree)]["rows"].append((item, values))
+        self._filter_tree(tree)
+        return item
+
+    def _update_tree_row(
+        self, tree: ttk.Treeview, item: str, values: tuple[object, ...]
+    ) -> None:
+        """Update a row while keeping its searchable values current."""
+
+        tree.item(item, values=values)
+        state = self._tree_search_state[str(tree)]
+        state["rows"] = [
+            (saved_item, values if saved_item == item else saved_values)
+            for saved_item, saved_values in state["rows"]
+        ]
+        self._filter_tree(tree)
+
+    def _remove_tree_row(self, tree: ttk.Treeview, item: str) -> None:
+        """Remove one visible or search-hidden table row."""
+
+        if tree.exists(item):
+            tree.delete(item)
+        state = self._tree_search_state[str(tree)]
+        state["rows"] = [
+            (saved_item, saved_values)
+            for saved_item, saved_values in state["rows"]
+            if saved_item != item
+        ]
+
+    def _filter_tree(self, tree: ttk.Treeview) -> None:
+        """Hide nonmatching rows without losing them or their selection IDs."""
+
+        state = self._tree_search_state[str(tree)]
+        query = state["query"].get()
+        for item, values in state["rows"]:
+            if tree.exists(item):
+                tree.detach(item)
+        for item, values in state["rows"]:
+            if tree.exists(item) and table_row_matches_query(values, query):
+                tree.move(item, "", "end")
 
     def _build_browser(self) -> None:
         controls = ttk.Frame(self.browser_tab)
@@ -166,7 +261,7 @@ class RemoteIntakeApp:
             text="Unregistered videos (no automatic registration)",
         ).pack(anchor="w", padx=6)
         self.video_discovery_tree = self._tree(
-            self.discovery_tab, ("status", "firebird_path")
+            self.discovery_tab, ("status", "video_file")
         )
         ttk.Button(
             self.discovery_tab,
@@ -178,7 +273,7 @@ class RemoteIntakeApp:
             text="Unattached TOMLs (attachment is a later stage)",
         ).pack(anchor="w", padx=6, pady=(8, 0))
         self.toml_discovery_tree = self._tree(
-            self.discovery_tab, ("status", "sha256", "firebird_path")
+            self.discovery_tab, ("status", "sha256", "toml_file")
         )
 
     def _build_intake(self) -> None:
@@ -198,9 +293,17 @@ class RemoteIntakeApp:
         ttk.Button(
             controls, text="Register selected", command=self._register_selected
         ).pack(side="left", padx=6)
+        ttk.Label(
+            self.intake_tab,
+            textvariable=self.selected_video_name,
+            font=("TkDefaultFont", 12, "bold"),
+        ).pack(anchor="w", padx=6, pady=(4, 0))
         self.intake_tree = self._tree(
             self.intake_tab,
-            ("video_type", "status", "firebird_path", "video_id"),
+            ("video_type", "status", "video_file", "video_id"),
+        )
+        self.intake_tree.bind(
+            "<<TreeviewSelect>>", lambda _: self._show_selected_video_name()
         )
 
     def _build_preview(self) -> None:
@@ -266,6 +369,16 @@ class RemoteIntakeApp:
             text="Load positions",
             command=self._load_layout_positions,
         ).pack(side="left")
+        ttk.Button(
+            layout_controls,
+            text="Check all",
+            command=lambda: self._set_all_positions(True),
+        ).pack(side="left", padx=(10, 0))
+        ttk.Button(
+            layout_controls,
+            text="Uncheck all",
+            command=lambda: self._set_all_positions(False),
+        ).pack(side="left", padx=(4, 0))
         ttk.Label(layout_controls, text="Analysis type").pack(
             side="left", padx=(14, 0)
         )
@@ -281,8 +394,8 @@ class RemoteIntakeApp:
         ttk.Label(
             controls_panel,
             text=(
-                "Check occupied positions and enter their authoritative cell "
-                "labels. Labels are intentionally not guessed."
+                "Check the occupied, lab-defined cell labels. Use Other or "
+                "unknown for a manual label list."
             ),
             wraplength=440,
         ).pack(anchor="w", padx=6)
@@ -362,7 +475,7 @@ class RemoteIntakeApp:
         ).pack(anchor="w", padx=6)
         self.toml_source_tree = self._tree(
             self.toml_tab,
-            ("source", "sha256", "top_evidence", "firebird_path"),
+            ("source", "sha256", "top_evidence", "toml_file"),
             selectmode="browse",
         )
         self.toml_source_tree.bind(
@@ -452,13 +565,13 @@ class RemoteIntakeApp:
                 "cell",
                 "analysis",
                 "target_id",
-                "toml_path",
+                "toml_file",
             ),
             selectmode="browse",
         )
         self.legacy_orphan_tree = self._tree(
             orphan_panel,
-            ("status", "reason", "target_id", "session_path"),
+            ("status", "reason", "target_id", "session_folder"),
             selectmode="browse",
         )
         self.legacy_duplicate_tree = self._tree(
@@ -480,6 +593,7 @@ class RemoteIntakeApp:
             child.destroy()
         self.position_variables.clear()
         layout = self.target_layout.get()
+        labels = layout_position_labels(layout)
         count = layout_position_count(layout)
         self.target_analysis.set(layout)
         if count == 0:
@@ -490,18 +604,24 @@ class RemoteIntakeApp:
             return
         for index in range(count):
             selected = tk.BooleanVar(value=False)
-            label = tk.StringVar()
+            label = tk.StringVar(value=labels[index])
             self.position_variables.append((selected, label))
             group_column = 0 if index < (count + 1) // 2 else 3
             row = index if group_column == 0 else index - (count + 1) // 2
             ttk.Checkbutton(
                 self.position_frame,
-                text=f"Position {index + 1:02d}",
+                text=labels[index],
                 variable=selected,
             ).grid(row=row, column=group_column, sticky="w", padx=3, pady=1)
             ttk.Entry(
                 self.position_frame, textvariable=label, width=10
             ).grid(row=row, column=group_column + 1, padx=(0, 8), pady=1)
+
+    def _set_all_positions(self, selected: bool) -> None:
+        """Select or clear every visible authoritative position."""
+
+        for variable, _ in self.position_variables:
+            variable.set(selected)
 
     def _load_profile(self) -> None:
         try:
@@ -572,13 +692,13 @@ class RemoteIntakeApp:
         )
         if result is None:
             return
-        self.browser_tree.delete(*self.browser_tree.get_children())
+        self._clear_tree(self.browser_tree)
         self.browser_rows.clear()
         self.browser_path.set(result.get("path") or "Server-approved roots")
         for entry in result.get("entries", []):
-            item = self.browser_tree.insert(
-                "", "end",
-                values=(entry["name"], entry["kind"], entry["path"]),
+            item = self._insert_tree_row(
+                self.browser_tree,
+                (entry["name"], entry["kind"], entry["path"]),
             )
             self.browser_rows[item] = entry
         self.status.set("Remote directory loaded.")
@@ -597,8 +717,9 @@ class RemoteIntakeApp:
     def _queue_video(self, path: str) -> None:
         if path in (row["video_path"] for row in self.intake_rows.values()):
             return
-        item = self.intake_tree.insert(
-            "", "end", values=("unknown", "Not registered", path, "")
+        item = self._insert_tree_row(
+            self.intake_tree,
+            ("unknown", "Not registered", filename_for_display(path), ""),
         )
         self.intake_rows[item] = {
             "video_path": path,
@@ -638,31 +759,32 @@ class RemoteIntakeApp:
             self.status.set("Discovery queues refreshed.")
 
     def _show_queues(self, result: dict[str, Any]) -> None:
-        self.video_discovery_tree.delete(
-            *self.video_discovery_tree.get_children()
-        )
+        self._clear_tree(self.video_discovery_tree)
+        self.discovery_rows.clear()
         for row in result["videos"]:
-            self.video_discovery_tree.insert(
-                "", "end",
-                values=(row["discovery_status"], row["canonical_path"]),
-            )
-        self.toml_discovery_tree.delete(
-            *self.toml_discovery_tree.get_children()
-        )
-        for row in result["tomls"]:
-            self.toml_discovery_tree.insert(
-                "", "end",
-                values=(
+            item = self._insert_tree_row(
+                self.video_discovery_tree,
+                (
                     row["discovery_status"],
-                    row.get("content_hash") or "",
-                    row["canonical_path"],
+                    filename_for_display(row["canonical_path"]),
                 ),
             )
+            self.discovery_rows[item] = row
+        self._clear_tree(self.toml_discovery_tree)
+        for row in result["tomls"]:
+            item = self._insert_tree_row(
+                self.toml_discovery_tree,
+                (
+                    row["discovery_status"],
+                    row.get("content_hash") or "",
+                    filename_for_display(row["canonical_path"]),
+                ),
+            )
+            self.discovery_rows[item] = row
 
     def _add_discovered(self) -> None:
         for item in self.video_discovery_tree.selection():
-            values = self.video_discovery_tree.item(item, "values")
-            self._queue_video(str(values[1]))
+            self._queue_video(self.discovery_rows[item]["canonical_path"])
         self.notebook.select(self.intake_tab)
 
     def _set_type(self) -> None:
@@ -671,7 +793,7 @@ class RemoteIntakeApp:
             row["video_type"] = self.assigned_type.get()
             values = list(self.intake_tree.item(item, "values"))
             values[0] = row["video_type"]
-            self.intake_tree.item(item, values=values)
+            self._update_tree_row(self.intake_tree, item, tuple(values))
 
     def _register_selected(self) -> None:
         selected = list(self.intake_tree.selection())
@@ -711,12 +833,13 @@ class RemoteIntakeApp:
     ) -> None:
         for item, result in zip(selected, results):
             self.intake_rows[item]["video_id"] = result["video_id"]
-            self.intake_tree.item(
+            self._update_tree_row(
+                self.intake_tree,
                 item,
-                values=(
+                (
                     result["video_type"],
                     "Registered",
-                    result["video_path"],
+                    filename_for_display(result["video_path"]),
                     result["video_id"],
                 ),
             )
@@ -729,6 +852,18 @@ class RemoteIntakeApp:
         if not row["video_id"]:
             raise ValueError("Register the selected video first.")
         return row
+
+    def _show_selected_video_name(self) -> None:
+        """Keep the active video obvious without crowding the table."""
+
+        selection = self.intake_tree.selection()
+        if len(selection) != 1:
+            self.selected_video_name.set("Selected video: choose one row.")
+            return
+        path = self.intake_rows[selection[0]]["video_path"]
+        self.selected_video_name.set(
+            f"Selected video: {filename_for_display(path)}"
+        )
 
     def _prepare_still(self, force_refresh: bool) -> None:
         result = self._run(
@@ -754,8 +889,9 @@ class RemoteIntakeApp:
         self.image_label.configure(image=image, text="")
         self.target_image_label.configure(image=image, text="")
         self.authoritative_path.set(
-            f"Video: {result.video_path}\n"
-            f"Firebird still: {result.remote_still_path}\n"
+            f"Video: {filename_for_display(result.video_path)}\n"
+            f"Firebird path: {result.video_path}\n"
+            f"Firebird still: {filename_for_display(result.remote_still_path)}\n"
             f"SHA-256: {result.still_sha256} | frame {result.frame_number}\n"
             f"Disposable Mac copy: {result.local_cache_path}"
         )
@@ -766,8 +902,9 @@ class RemoteIntakeApp:
         self.target_analysis.set(selected_video["video_type"])
         self._load_layout_positions()
         self.target_identity.set(
-            f"Video: {result.video_path}\n"
-            f"Firebird still: {result.remote_still_path}\n"
+            f"Video: {filename_for_display(result.video_path)}\n"
+            f"Firebird path: {result.video_path}\n"
+            f"Firebird still: {filename_for_display(result.remote_still_path)}\n"
             f"Verified SHA-256: {result.still_sha256}"
         )
         self._refresh_targets()
@@ -811,14 +948,11 @@ class RemoteIntakeApp:
         )
         if result is None:
             return
-        self.existing_targets_tree.delete(
-            *self.existing_targets_tree.get_children()
-        )
+        self._clear_tree(self.existing_targets_tree)
         for target in result:
-            self.existing_targets_tree.insert(
-                "",
-                "end",
-                values=(
+            self._insert_tree_row(
+                self.existing_targets_tree,
+                (
                     target["cell_label"],
                     target["analysis_type"],
                     target["target_status"],
@@ -861,7 +995,8 @@ class RemoteIntakeApp:
         if not messagebox.askyesno(
             "Create tracking targets",
             "Create these targets on Firebird?\n\n"
-            f"Video: {preview.video_path}\n"
+            f"Video: {filename_for_display(preview.video_path)}\n"
+            f"Firebird path: {preview.video_path}\n"
             f"Analysis: {self.target_analysis.get()}\n"
             f"Cells: {', '.join(labels)}",
         ):
@@ -902,14 +1037,13 @@ class RemoteIntakeApp:
             if inspection["suggestions"]
             else "MANUAL_REVIEW"
         )
-        item = self.toml_source_tree.insert(
-            "",
-            "end",
-            values=(
+        item = self._insert_tree_row(
+            self.toml_source_tree,
+            (
                 source_kind,
                 inspection["toml_hash"],
                 top,
-                inspection["toml_path"],
+                filename_for_display(inspection["toml_path"]),
             ),
         )
         self.toml_sources[item] = inspection
@@ -978,7 +1112,7 @@ class RemoteIntakeApp:
         for item in list(self.toml_sources):
             values = self.toml_source_tree.item(item, "values")
             if values and values[0] == "Firebird discovery":
-                self.toml_source_tree.delete(item)
+                self._remove_tree_row(self.toml_source_tree, item)
                 del self.toml_sources[item]
         for row in result["tomls"]:
             inspection = {
@@ -1002,10 +1136,8 @@ class RemoteIntakeApp:
 
     def _toml_source_changed(self) -> None:
         self.current_toml_inspection = None
-        self.toml_suggestion_tree.delete(
-            *self.toml_suggestion_tree.get_children()
-        )
-        self.toml_target_tree.delete(*self.toml_target_tree.get_children())
+        self._clear_tree(self.toml_suggestion_tree)
+        self._clear_tree(self.toml_target_tree)
         self.toml_result.set(
             "Selection changed. Inspect this TOML before attaching it."
         )
@@ -1025,9 +1157,10 @@ class RemoteIntakeApp:
         if inspection is None:
             return
         self.toml_sources[item] = inspection
-        self.toml_source_tree.item(
+        self._update_tree_row(
+            self.toml_source_tree,
             item,
-            values=(
+            (
                 self.toml_source_tree.item(item, "values")[0],
                 inspection["toml_hash"],
                 (
@@ -1035,18 +1168,15 @@ class RemoteIntakeApp:
                     if inspection["suggestions"]
                     else "MANUAL_REVIEW"
                 ),
-                inspection["toml_path"],
+                filename_for_display(inspection["toml_path"]),
             ),
         )
         self.current_toml_inspection = inspection
-        self.toml_suggestion_tree.delete(
-            *self.toml_suggestion_tree.get_children()
-        )
+        self._clear_tree(self.toml_suggestion_tree)
         for suggestion in inspection["suggestions"]:
-            self.toml_suggestion_tree.insert(
-                "",
-                "end",
-                values=(
+            self._insert_tree_row(
+                self.toml_suggestion_tree,
+                (
                     suggestion["match_confidence"],
                     suggestion["cell_label"],
                     suggestion["analysis_type"],
@@ -1060,12 +1190,11 @@ class RemoteIntakeApp:
         )
         if targets is None:
             return
-        self.toml_target_tree.delete(*self.toml_target_tree.get_children())
+        self._clear_tree(self.toml_target_tree)
         for target in targets:
-            self.toml_target_tree.insert(
-                "",
-                "end",
-                values=(
+            self._insert_tree_row(
+                self.toml_target_tree,
+                (
                     target["cell_label"],
                     target["analysis_type"],
                     target["video_filename"],
@@ -1114,13 +1243,11 @@ class RemoteIntakeApp:
         source_selection = self.toml_source_tree.selection()
         if len(source_selection) == 1:
             source_item = source_selection[0]
-            self.toml_source_tree.delete(source_item)
+            self._remove_tree_row(self.toml_source_tree, source_item)
             self.toml_sources.pop(source_item, None)
         self.current_toml_inspection = None
-        self.toml_suggestion_tree.delete(
-            *self.toml_suggestion_tree.get_children()
-        )
-        self.toml_target_tree.delete(*self.toml_target_tree.get_children())
+        self._clear_tree(self.toml_suggestion_tree)
+        self._clear_tree(self.toml_target_tree)
         self._refresh_remote_tomls()
         self.toml_result.set(
             f"{result['status']}: TOML v{version['toml_version_number']} "
@@ -1159,44 +1286,35 @@ class RemoteIntakeApp:
         )
         if result is None:
             return
-        self.legacy_toml_tree.delete(
-            *self.legacy_toml_tree.get_children()
-        )
+        self._clear_tree(self.legacy_toml_tree)
         for row in result["toml_identity_reviews"]:
-            self.legacy_toml_tree.insert(
-                "",
-                "end",
-                values=(
+            self._insert_tree_row(
+                self.legacy_toml_tree,
+                (
                     row["review_status"],
                     row["evidence_level"],
                     row.get("suggested_cell_label") or "",
                     row.get("suggested_analysis_type") or "",
                     row.get("suggested_tracking_target_id") or "",
-                    row["toml_path"],
+                    filename_for_display(row["toml_path"]),
                 ),
             )
-        self.legacy_orphan_tree.delete(
-            *self.legacy_orphan_tree.get_children()
-        )
+        self._clear_tree(self.legacy_orphan_tree)
         for row in result["orphan_sessions"]:
-            self.legacy_orphan_tree.insert(
-                "",
-                "end",
-                values=(
+            self._insert_tree_row(
+                self.legacy_orphan_tree,
+                (
                     row["review_status"],
                     row["orphan_reason"],
                     row.get("suggested_tracking_target_id") or "",
-                    row["session_path"],
+                    filename_for_display(row["session_path"]),
                 ),
             )
-        self.legacy_duplicate_tree.delete(
-            *self.legacy_duplicate_tree.get_children()
-        )
+        self._clear_tree(self.legacy_duplicate_tree)
         for row in result["duplicate_candidates"]:
-            self.legacy_duplicate_tree.insert(
-                "",
-                "end",
-                values=(
+            self._insert_tree_row(
+                self.legacy_duplicate_tree,
+                (
                     row["evidence_kind"],
                     row["evidence_value"],
                     row["candidate_count"],

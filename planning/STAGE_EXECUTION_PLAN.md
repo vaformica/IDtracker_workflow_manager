@@ -294,9 +294,10 @@ Goal: create tracking targets from displayed cached stills while keeping every
 authoritative mutation on Firebird.
 
 Implementation status: completed in Stage 5 after verification and commit.
-Preset position-to-label mappings remain intentionally undefined until the lab
-supplies an authoritative convention; selected positions require explicit
-labels.
+The lab supplied the authoritative preset mapping: BA cells are A1–A5 through
+D1–D5 (20 total), and fight cells are A1–A4 through C1–C4 (12 total).
+The GUI prepopulates those labels, while other/unknown layouts still require
+explicit manual labels.
 
 Deliverables:
 

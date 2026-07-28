@@ -218,12 +218,15 @@ The app can browse only paths returned by the backend, scan configured roots,
 show separate unregistered-video and unattached-TOML queues, label and register
 multiple videos, generate stills on Firebird, and display hash-verified cached
 PNGs. Clearing the marked Mac cache never sends a delete action to Firebird.
+Tables show compact filenames by default while preserving canonical Firebird
+paths in application state; every table has live text search plus horizontal
+and vertical scrollbars.
 
 After a verified still is displayed, the **Occupied cells** tab provides:
 
-- 20 visible BA positions or 12 visible fight positions;
-- explicit labels for every checked position, because the repository has no
-  authoritative position-to-label map and the app must not invent one;
+- 20 lab-defined BA cells: A1–A5, B1–B5, C1–C5, and D1–D5;
+- 12 lab-defined fight cells: A1–A4, B1–B4, and C1–C4;
+- **Check all** and **Uncheck all** controls for either preset;
 - manual comma/newline-separated labels for other or unknown layouts;
 - existing targets for the selected Firebird video;
 - a confirmation showing video, analysis type, and labels before creation;

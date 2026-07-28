@@ -22,6 +22,18 @@ from .ssh_transport import (
 
 VIDEO_TYPES = frozenset({"ba", "fight", "other", "unknown"})
 _CACHE_MARKER = ".idtracker-workflow-cache"
+LAYOUT_POSITION_LABELS = {
+    "ba": tuple(
+        f"{row}{column}"
+        for row in ("A", "B", "C", "D")
+        for column in range(1, 6)
+    ),
+    "fight": tuple(
+        f"{row}{column}"
+        for row in ("A", "B", "C")
+        for column in range(1, 5)
+    ),
+}
 
 
 class RequestTransport(Protocol):
@@ -533,16 +545,40 @@ class RemoteIntakeService:
 
 
 def layout_position_count(layout: str) -> int:
-    """Return the planned number of visible positions for a known layout."""
+    """Return the number of authoritative visible positions for a layout."""
 
     normalized = layout.strip().lower()
-    if normalized == "ba":
-        return 20
-    if normalized == "fight":
-        return 12
+    if normalized in LAYOUT_POSITION_LABELS:
+        return len(LAYOUT_POSITION_LABELS[normalized])
     if normalized in {"other", "unknown"}:
         return 0
     raise ValueError("layout must be ba, fight, other, or unknown")
+
+
+def layout_position_labels(layout: str) -> tuple[str, ...]:
+    """Return the lab-defined labels displayed for a known position layout."""
+
+    normalized = layout.strip().lower()
+    if normalized in LAYOUT_POSITION_LABELS:
+        return LAYOUT_POSITION_LABELS[normalized]
+    if normalized in {"other", "unknown"}:
+        return ()
+    raise ValueError("layout must be ba, fight, other, or unknown")
+
+
+def filename_for_display(path: str) -> str:
+    """Return a compact filename while retaining canonical paths in state."""
+
+    return Path(path).name or path
+
+
+def table_row_matches_query(values: tuple[object, ...], query: str) -> bool:
+    """Match a case-insensitive table search against any displayed value."""
+
+    normalized = query.strip().casefold()
+    return not normalized or any(
+        normalized in str(value).casefold() for value in values
+    )
 
 
 def selected_position_labels(

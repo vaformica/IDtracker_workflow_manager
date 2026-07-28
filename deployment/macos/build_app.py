@@ -16,7 +16,7 @@ import tempfile
 
 APP_NAME = "IDtracker Workflow Manager"
 APP_IDENTIFIER = "edu.swarthmore.idtracker-workflow-manager"
-APP_VERSION = "0.7.0"
+APP_VERSION = "0.7.1"
 
 DEVELOPMENT_INFO_PLIST = """\
 <?xml version="1.0" encoding="UTF-8"?>
@@ -31,8 +31,8 @@ DEVELOPMENT_INFO_PLIST = """\
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>IDtracker Workflow Manager</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.7.0</string>
-  <key>CFBundleVersion</key><string>0.7.0</string>
+  <key>CFBundleShortVersionString</key><string>0.7.1</string>
+  <key>CFBundleVersion</key><string>0.7.1</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
