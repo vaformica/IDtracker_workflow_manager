@@ -424,6 +424,16 @@ class FirebirdBackend:
             for suggestion in suggestions:
                 if suggestion["tracking_target_id"] not in selected_target_ids:
                     continue
+                toml_stem = Path(toml["toml_path"]).stem.lower()
+                video_stem = Path(suggestion["video_filename"]).stem.lower()
+                filename_has_same_video = video_stem in toml_stem
+                evidence_is_video_identity = suggestion["match_confidence"] in {
+                    "EXACT_SIDECAR",
+                    "EXACT_VIDEO_PATH",
+                    "EXACT_VIDEO_FILENAME",
+                }
+                if not filename_has_same_video and not evidence_is_video_identity:
+                    continue
                 proposed_toml_matches.append(
                     {
                         "toml_path": toml["toml_path"],

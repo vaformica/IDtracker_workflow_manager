@@ -152,6 +152,8 @@ class RemoteBackendTest(unittest.TestCase):
         )["data"]["created"][0]
         toml = self.toml_root / "Camera_1_20260630_1342_FIGHT_ACT1_A1.toml"
         toml.write_text(f'video_path = "{video}"\n', encoding="utf-8")
+        unrelated = self.toml_root / "Camera_9_20260630_1342_FIGHT_ACT1_A1.toml"
+        unrelated.write_text("threshold = 10\n", encoding="utf-8")
         self.assertTrue(self._request("scan_files", {})["ok"])
 
         workspace = self._request(

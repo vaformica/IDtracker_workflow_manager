@@ -449,6 +449,8 @@ Deliverables:
 - Replace the separate “New files” queue with a primary nested session tree:
   MP4 -> occupied-cell targets -> attached or proposed TOMLs. Discovery scan is
   a refresh action within this workspace, not a separate operator workflow.
+- Confirm a suggested TOML directly beneath its proposed cell in that tree;
+  keep the raw-source/hash/manual-override interface out of normal navigation.
 - Reuse a verified existing still before requesting ffmpeg; show generation
   state and offer a deliberate regenerate action.
 - A small preview suitable for rapid cell review, while retaining an explicit

@@ -49,6 +49,7 @@ class RemoteIntakeApp:
         self.discovery_rows: dict[str, dict[str, Any]] = {}
         self.workspace_rows: dict[str, dict[str, Any]] = {}
         self.workspace_node_candidates: dict[str, dict[str, Any]] = {}
+        self.workspace_toml_nodes: dict[str, dict[str, Any]] = {}
         self.workspace_result: dict[str, list[dict[str, Any]]] = {}
         self._tree_search_state: dict[str, dict[str, Any]] = {}
         self.current_toml_inspection: dict[str, Any] | None = None
@@ -114,14 +115,12 @@ class RemoteIntakeApp:
         self.notebook.add(self.intake_tab, text="Register videos")
         self.notebook.add(self.preview_tab, text="Still preview")
         self.notebook.add(self.targets_tab, text="Occupied cells")
-        self.notebook.add(self.toml_tab, text="Attach TOMLs")
         self.notebook.add(self.legacy_tab, text="Existing data review")
         self._build_workspace()
         self._build_browser()
         self._build_intake()
         self._build_preview()
         self._build_targets()
-        self._build_tomls()
         self._build_legacy_review()
 
     def _tree(
@@ -155,11 +154,13 @@ class RemoteIntakeApp:
         for column in columns:
             tree.heading(column, text=column.replace("_", " ").title())
             tree.column(column, width=180, stretch=True)
-        vertical = ttk.Scrollbar(
-            table_frame, orient="vertical", command=tree.yview
+        vertical = tk.Scrollbar(
+            table_frame, orient="vertical", command=tree.yview,
+            width=18, relief="sunken", borderwidth=1,
         )
-        horizontal = ttk.Scrollbar(
-            table_frame, orient="horizontal", command=tree.xview
+        horizontal = tk.Scrollbar(
+            table_frame, orient="horizontal", command=tree.xview,
+            width=18, relief="sunken", borderwidth=1,
         )
         tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
         tree.grid(row=0, column=0, sticky="nsew")
@@ -294,11 +295,13 @@ class RemoteIntakeApp:
         self.workspace_tree.column("status", width=150, stretch=False)
         self.workspace_tree.column("details", width=220, stretch=True)
         self.workspace_tree.column("evidence", width=400, stretch=True)
-        workspace_vertical = ttk.Scrollbar(
-            tree_frame, orient="vertical", command=self.workspace_tree.yview
+        workspace_vertical = tk.Scrollbar(
+            tree_frame, orient="vertical", command=self.workspace_tree.yview,
+            width=18, relief="sunken", borderwidth=1,
         )
-        workspace_horizontal = ttk.Scrollbar(
-            tree_frame, orient="horizontal", command=self.workspace_tree.xview
+        workspace_horizontal = tk.Scrollbar(
+            tree_frame, orient="horizontal", command=self.workspace_tree.xview,
+            width=18, relief="sunken", borderwidth=1,
         )
         self.workspace_tree.configure(
             yscrollcommand=workspace_vertical.set,
@@ -311,6 +314,11 @@ class RemoteIntakeApp:
         actions = ttk.Frame(self.workspace_tab)
         actions.pack(fill="x", padx=6)
         ttk.Button(actions, text="Continue with selected video", command=self._continue_workspace_video).pack(side="left", padx=(0, 6))
+        ttk.Button(
+            actions,
+            text="Confirm selected TOML attachment…",
+            command=self._attach_workspace_toml,
+        ).pack(side="left", padx=(0, 6))
         self.workspace_identity = tk.StringVar(value="Select an MP4 or any item beneath it to see the Firebird path.")
         ttk.Label(self.workspace_tab, textvariable=self.workspace_identity, wraplength=1100).pack(anchor="w", padx=8, pady=(6, 0))
 
@@ -327,6 +335,7 @@ class RemoteIntakeApp:
         self.workspace_result = result
         self.workspace_rows.clear()
         self.workspace_node_candidates.clear()
+        self.workspace_toml_nodes.clear()
         for item in self.workspace_tree.get_children():
             self.workspace_tree.delete(item)
         for row in result["candidates"]:
@@ -371,12 +380,13 @@ class RemoteIntakeApp:
                     for proposal in proposals[target["tracking_target_id"]]:
                         child = self.workspace_tree.insert(
                             target_item, "end", text=filename_for_display(proposal["toml_path"]),
-                            values=("PROPOSED TOML", proposal["confidence"], proposal["evidence"]),
+                            values=("SUGGESTED: confirm", f"Cell {target['cell_label']}", proposal["evidence"]),
                         )
                         self.workspace_node_candidates[child] = row
+                        self.workspace_toml_nodes[child] = proposal
                 else:
                     child = self.workspace_tree.insert(
-                        target_item, "end", text="No TOML linked or proposed", values=("NEEDS REVIEW", "", "Use Attach TOMLs only after inspection"),
+                        target_item, "end", text="No TOML linked or proposed", values=("NEEDS REVIEW", "", "No exact filename or TOML-content match"),
                     )
                     self.workspace_node_candidates[child] = row
         self.workspace_summary.set(
@@ -398,6 +408,38 @@ class RemoteIntakeApp:
             f"Firebird path: {candidate['video_path']}\n"
             f"Status: {candidate['candidate_status']} | Type: {candidate['video_type']} ({candidate['type_evidence']})"
         )
+
+    def _attach_workspace_toml(self) -> None:
+        selection = self.workspace_tree.selection()
+        if len(selection) != 1 or selection[0] not in self.workspace_toml_nodes:
+            messagebox.showinfo(
+                "Confirm TOML attachment",
+                "Select a TOML labelled “SUGGESTED: confirm” beneath its cell.",
+            )
+            return
+        proposal = self.workspace_toml_nodes[selection[0]]
+        if not messagebox.askyesno(
+            "Confirm TOML attachment",
+            "Attach this TOML to the displayed cell?\n\n"
+            f"Cell: {proposal['cell_label']}\n"
+            f"TOML: {filename_for_display(proposal['toml_path'])}\n"
+            f"Evidence: {proposal['evidence']}\n\n"
+            "Firebird will preserve an immutable registry copy; the source TOML is unchanged.",
+        ):
+            return
+        result = self._run(
+            "Attaching confirmed TOML on Firebird…",
+            lambda: self._require_service().attach_toml(
+                toml_path=proposal["toml_path"],
+                tracking_target_id=proposal["tracking_target_id"],
+            ),
+        )
+        if result is not None:
+            self.status.set(
+                "TOML attached as an immutable registry version. "
+                "The source TOML was unchanged."
+            )
+            self._find_workspace()
 
     def _continue_workspace_video(self) -> None:
         selection = self.workspace_tree.selection()

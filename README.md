@@ -88,6 +88,10 @@ unregistration of unused videos. Neither action deletes a raw Firebird file or
 scientific history. The next implementation unit is Stage 10: IDtracker Run
 Manager.
 
+For ordinary work, confirm a suggested TOML directly beneath its proposed cell
+in the Session Finder tree. The older raw-source/hash/manual-override TOML
+interface is intentionally not part of normal navigation.
+
 ## Setup
 
 Create and activate a virtual environment from the repository root:
