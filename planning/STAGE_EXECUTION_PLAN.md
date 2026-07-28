@@ -1,6 +1,6 @@
 # IDtracker Workflow Manager Stage Execution Plan
 
-Version: SSH/Firebird revision 2026-07-25
+Version: session-workspace revision 2026-07-28
 
 This file breaks the workflow-manager project into small implementation stages
 that can be fed to Codex or another coding agent one at a time. The stages are
@@ -412,7 +412,49 @@ Requirements:
 13. Commit the result.
 ```
 
-## Stage 8: IDtracker Run Manager
+## Stage 8: Session Finder And Daily Workspace
+
+Goal: make the normal daily workflow simple: find a video, register it when
+appropriate, see its targets and TOMLs together, and then choose the next
+explicit action.
+
+Implementation status: completed. This replaces the former Stage 8 run
+manager because the current multi-tab interface exposed specialist actions
+before it offered a clear daily starting point.
+
+Deliverables:
+
+- A primary Mac “Find session” workspace with day, act, type, and optional
+  filename-text filters.
+- Read-only candidate results that combine registered videos with stable,
+  unregistered discoveries. Every result states whether its type/match is
+  registered metadata or provisional filename evidence.
+- A compact visual relationship view for a selected registered video:
+  video -> tracking targets -> attached TOML versions, plus separately labelled
+  unattached TOMLs that merely match the search text.
+- Explicit handoffs to registration and the occupied-cell/still workflow.
+- No automatic registration, TOML attachment, target creation, or filename
+  identity decision.
+- Focused tests, documentation, and a Git commit.
+
+## Stage 9: Target Correction And Still Review Performance
+
+Goal: make routine cell review fast and let operators correct mistaken target
+selections without erasing history.
+
+Deliverables:
+
+- Reuse a verified existing still before requesting ffmpeg; show generation
+  state and offer a deliberate regenerate action.
+- A small preview suitable for rapid cell review, while retaining an explicit
+  full-resolution refresh when needed.
+- Append-only target status history and a reasoned VOID/RESTORE workflow.
+  Never hard-delete a target; block or clearly warn when downstream runs or
+  decisions exist.
+- Workspace-first controls for occupied-cell selection and correction.
+- Tests, documentation, and a Git commit.
+
+## Stage 10: IDtracker Run Manager
 
 Goal: launch and track IDtracker runs against registered targets and TOML
 versions.
@@ -431,7 +473,7 @@ Suggested prompt:
 ```text
 Work in /Users/New/Library/CloudStorage/Dropbox/Projects/Coding_Repositories/IDtracker_workflow_manager.
 
-Implement Stage 8 only: IDtracker run manager.
+Implement Stage 10 only: IDtracker run manager.
 
 Requirements:
 1. Add idtracker_runs table.
@@ -444,7 +486,7 @@ Requirements:
 8. Commit the result.
 ```
 
-## Stage 9: Post-processing Integration
+## Stage 11: Post-processing Integration
 
 Goal: attach post-processing attempts to IDtracker runs and produce review
 artifacts.
@@ -465,7 +507,7 @@ Suggested prompt:
 ```text
 Work in /Users/New/Library/CloudStorage/Dropbox/Projects/Coding_Repositories/IDtracker_workflow_manager.
 
-Implement Stage 9 only: post-processing integration.
+Implement Stage 11 only: post-processing integration.
 
 Requirements:
 1. Add postprocessing_runs table.
@@ -477,7 +519,7 @@ Requirements:
 7. Commit the result.
 ```
 
-## Stage 10: QC Review, New Review Rounds, And Final Approved Export
+## Stage 12: QC Review, New Review Rounds, And Final Approved Export
 
 Goal: approve only human-reviewed post-processing outputs and write final data.
 
@@ -499,7 +541,7 @@ Suggested prompt:
 ```text
 Work in /Users/New/Library/CloudStorage/Dropbox/Projects/Coding_Repositories/IDtracker_workflow_manager.
 
-Implement Stage 10 only: QC review rounds and final approved export.
+Implement Stage 12 only: QC review rounds and final approved export.
 
 Requirements:
 1. Add review_rounds and append-only qc_decisions tables.
@@ -514,7 +556,7 @@ Requirements:
 10. Commit the result.
 ```
 
-## Stage 11: Optional Future Automated TOML Creation
+## Stage 13: Optional Future Automated TOML Creation
 
 Do not implement this until the manual registry/TOML workflow is stable.
 
@@ -546,8 +588,8 @@ Requirements:
 
 Use a new chat for implementation once ready.
 
-Stages 0 through 2 are complete. The next implementation request should be
-Stage 3. Point Codex to:
+Stages 0 through 8 are complete. The next implementation unit is Stage 9.
+Point Codex to:
 
 ```text
 /Users/New/Library/CloudStorage/Dropbox/Projects/Coding_Repositories/IDtracker_workflow_manager/planning/IDTRACKER_WORKFLOW_MANAGER_PLAN.md

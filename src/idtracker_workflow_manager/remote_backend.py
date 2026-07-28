@@ -263,6 +263,154 @@ class FirebirdBackend:
             ).fetchall()
         return {"videos": [dict(row) for row in rows]}
 
+    @staticmethod
+    def _provisional_video_type(path: str) -> str:
+        """Return transparent filename evidence, never authoritative metadata."""
+
+        name = Path(path).name.lower()
+        if "fight" in name:
+            return "fight"
+        if "_ba" in name or "ba_" in name:
+            return "ba"
+        return "unknown"
+
+    @staticmethod
+    def _session_date_token(value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        token = value.strip().replace("-", "")
+        if len(token) != 8 or not token.isdigit():
+            raise ValueError("date must be YYYY-MM-DD or YYYYMMDD")
+        return token
+
+    def find_session_workspace(
+        self,
+        *,
+        date: str | None,
+        act: str | None,
+        video_type: str | None,
+        text: str | None,
+    ) -> dict[str, Any]:
+        """Return a read-only, evidence-labelled view of a daily session.
+
+        Filename tokens help an operator find candidates; they do not register a
+        video, attach a TOML, or establish scientific identity.
+        """
+
+        if not self.config.database_path.is_file():
+            return {"candidates": [], "targets": [], "toml_versions": [], "unattached_tomls": []}
+        date_token = self._session_date_token(date)
+        normalized_act = act.strip().upper() if act and act.strip() else None
+        normalized_type = video_type.strip().lower() if video_type and video_type.strip() else None
+        if normalized_type not in {None, "ba", "fight", "other", "unknown"}:
+            raise ValueError("video_type must be ba, fight, other, unknown, or empty")
+        normalized_text = text.strip().lower() if text and text.strip() else None
+
+        def matches(path: str, candidate_type: str) -> bool:
+            name = Path(path).name
+            haystack = f"{name} {path}".lower()
+            if date_token and date_token not in haystack.replace("-", ""):
+                return False
+            if normalized_act and normalized_act.lower() not in haystack:
+                return False
+            if normalized_text and normalized_text not in haystack:
+                return False
+            if normalized_type and candidate_type != normalized_type:
+                return False
+            return True
+
+        with self._lock(), connect_database(self.config.database_path) as connection:
+            videos = [dict(row) for row in connection.execute(
+                "SELECT * FROM videos ORDER BY video_path"
+            ).fetchall()]
+            discovery_exists = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'file_discoveries'"
+            ).fetchone() is not None
+            discoveries = []
+            if discovery_exists:
+                discoveries = [dict(row) for row in connection.execute(
+                    "SELECT * FROM file_discoveries WHERE file_kind = 'video' "
+                    "AND registered_video_id IS NULL "
+                    "AND availability_status = 'PRESENT' "
+                    "AND discovery_status IN ('DISCOVERED', 'CHANGED') "
+                    "ORDER BY canonical_path"
+                ).fetchall()]
+            targets = [dict(row) for row in connection.execute(
+                "SELECT * FROM tracking_targets ORDER BY video_path, cell_label, analysis_type"
+            ).fetchall()]
+            toml_exists = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'toml_versions'"
+            ).fetchone() is not None
+            toml_versions = []
+            if toml_exists:
+                toml_versions = [dict(row) for row in connection.execute(
+                    "SELECT * FROM toml_versions ORDER BY tracking_target_id, toml_version_number"
+                ).fetchall()]
+            unattached_tomls = []
+            if discovery_exists:
+                unattached_tomls = [dict(row) for row in connection.execute(
+                    "SELECT * FROM file_discoveries WHERE file_kind = 'toml' "
+                    "AND attached_toml_version_id IS NULL "
+                    "AND availability_status = 'PRESENT' "
+                    "AND discovery_status IN ('DISCOVERED', 'CHANGED') "
+                    "ORDER BY canonical_path"
+                ).fetchall()]
+
+        candidates: list[dict[str, Any]] = []
+        selected_video_ids: set[str] = set()
+        for video in videos:
+            if not matches(video["video_path"], video["video_type"]):
+                continue
+            selected_video_ids.add(video["video_id"])
+            candidates.append({
+                "candidate_status": "REGISTERED",
+                "video_id": video["video_id"],
+                "video_path": video["video_path"],
+                "video_filename": video["video_filename"],
+                "video_type": video["video_type"],
+                "type_evidence": "registered video type",
+                "match_evidence": "registered record; filename/path filters only",
+            })
+        for discovery in discoveries:
+            provisional_type = self._provisional_video_type(discovery["canonical_path"])
+            if not matches(discovery["canonical_path"], provisional_type):
+                continue
+            candidates.append({
+                "candidate_status": discovery["discovery_status"],
+                "video_id": None,
+                "video_path": discovery["canonical_path"],
+                "video_filename": Path(discovery["canonical_path"]).name,
+                "video_type": provisional_type,
+                "type_evidence": "provisional filename token",
+                "match_evidence": "unregistered discovery; review before registration",
+            })
+
+        workspace_targets = [
+            target for target in targets if target["video_id"] in selected_video_ids
+        ]
+        selected_target_ids = {
+            target["tracking_target_id"] for target in workspace_targets
+        }
+        workspace_tomls = [
+            version for version in toml_versions
+            if version["tracking_target_id"] in selected_target_ids
+        ]
+        possible_unattached = [
+            {
+                "toml_path": row["canonical_path"],
+                "discovery_status": row["discovery_status"],
+                "match_evidence": "filename/path filter only; not attached",
+            }
+            for row in unattached_tomls
+            if matches(row["canonical_path"], self._provisional_video_type(row["canonical_path"]))
+        ]
+        return {
+            "candidates": candidates,
+            "targets": workspace_targets,
+            "toml_versions": workspace_tomls,
+            "unattached_tomls": possible_unattached,
+        }
+
     def scan_files(self) -> dict[str, Any]:
         """Inventory new/changed videos and TOMLs in approved roots."""
 
@@ -794,6 +942,21 @@ class FirebirdBackend:
         if action == "list_videos":
             self._require_parameters(action, parameters, allowed=frozenset())
             return self.list_videos()
+        if action == "find_session_workspace":
+            self._require_parameters(
+                action,
+                parameters,
+                allowed=frozenset({"date", "act", "video_type", "text"}),
+            )
+            for name in ("date", "act", "video_type", "text"):
+                if name in parameters and parameters[name] is not None and not isinstance(parameters[name], str):
+                    raise ProtocolError(f"{name} must be a string or null")
+            return self.find_session_workspace(
+                date=parameters.get("date"),
+                act=parameters.get("act"),
+                video_type=parameters.get("video_type"),
+                text=parameters.get("text"),
+            )
         if action == "scan_files":
             self._require_parameters(action, parameters, allowed=frozenset())
             return self.scan_files()

@@ -10,6 +10,13 @@ folders as the source of truth. The central unit will be a stable
 
 ## Current status
 
+Stage 8 adds a simple, read-only Session Finder workspace above the existing
+conservative intake tools. It searches approved registered and discovered
+video records by day, act, type, and filename text, then shows the selected
+video's targets and attached TOML versions together. Filename matches are
+always marked as provisional evidence: search never registers a video, attaches
+a TOML, or changes a target.
+
 Stage 7 adds conservative existing-data inventory and identity review to the
 installable SSH-only Mac application. It recursively inventories only
 administrator-approved Firebird roots, reads old TOMLs, session metadata,
@@ -74,7 +81,9 @@ still PNGs into a disposable local cache, and display them for cell selection.
 Target creation and every authoritative database mutation will run on
 Firebird. Mac cache paths will never become registry identity.
 
-The next implementation unit is **Stage 8: IDtracker Run Manager**.
+The next implementation unit after this is **Stage 9: Target Correction And
+Still Review Performance**. It will add audited correction of accidental target
+selection and cache-first still viewing; it will not delete scientific history.
 
 ## Setup
 
@@ -119,7 +128,7 @@ idtracker-firebird-backend
 ```
 
 It reads one versioned JSON request from standard input and writes one JSON
-response. Supported actions through Stage 7 are:
+response. Supported actions through Stage 8 are:
 
 - `health`
 - `list_directory`
@@ -127,6 +136,7 @@ response. Supported actions through Stage 7 are:
 - `list_discoveries`
 - `register_video`
 - `list_videos`
+- `find_session_workspace`
 - `generate_still`
 - `get_still_status`
 - `export_videos`

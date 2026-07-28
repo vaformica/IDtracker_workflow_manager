@@ -47,6 +47,8 @@ class RemoteIntakeApp:
         self.current_preview: StillPreview | None = None
         self.toml_sources: dict[str, dict[str, Any]] = {}
         self.discovery_rows: dict[str, dict[str, Any]] = {}
+        self.workspace_rows: dict[str, dict[str, Any]] = {}
+        self.workspace_result: dict[str, list[dict[str, Any]]] = {}
         self._tree_search_state: dict[str, dict[str, Any]] = {}
         self.current_toml_inspection: dict[str, Any] | None = None
         self.position_variables: list[
@@ -99,12 +101,14 @@ class RemoteIntakeApp:
         self.notebook = ttk.Notebook(self.root)
         self.notebook.pack(fill="both", expand=True, padx=10, pady=(0, 8))
         self.browser_tab = ttk.Frame(self.notebook)
+        self.workspace_tab = ttk.Frame(self.notebook)
         self.discovery_tab = ttk.Frame(self.notebook)
         self.intake_tab = ttk.Frame(self.notebook)
         self.preview_tab = ttk.Frame(self.notebook)
         self.targets_tab = ttk.Frame(self.notebook)
         self.toml_tab = ttk.Frame(self.notebook)
         self.legacy_tab = ttk.Frame(self.notebook)
+        self.notebook.add(self.workspace_tab, text="Find session")
         self.notebook.add(self.browser_tab, text="Browse Firebird")
         self.notebook.add(self.discovery_tab, text="New files")
         self.notebook.add(self.intake_tab, text="Register videos")
@@ -112,6 +116,7 @@ class RemoteIntakeApp:
         self.notebook.add(self.targets_tab, text="Occupied cells")
         self.notebook.add(self.toml_tab, text="Attach TOMLs")
         self.notebook.add(self.legacy_tab, text="Existing data review")
+        self._build_workspace()
         self._build_browser()
         self._build_discovery()
         self._build_intake()
@@ -246,6 +251,132 @@ class RemoteIntakeApp:
             self.browser_tab, ("name", "kind", "firebird_path")
         )
         self.browser_tree.bind("<Double-1>", lambda _: self._open_selected())
+
+    def _build_workspace(self) -> None:
+        """Build the daily starting point without hiding evidence or actions."""
+
+        controls = ttk.LabelFrame(self.workspace_tab, text="Find a daily session")
+        controls.pack(fill="x", padx=6, pady=6)
+        self.workspace_date = tk.StringVar()
+        self.workspace_act = tk.StringVar()
+        self.workspace_type = tk.StringVar()
+        self.workspace_text = tk.StringVar()
+        for column, (label, variable, width) in enumerate((
+            ("Day (YYYY-MM-DD)", self.workspace_date, 14),
+            ("Act", self.workspace_act, 8),
+            ("Type", self.workspace_type, 10),
+            ("Filename text", self.workspace_text, 24),
+        )):
+            ttk.Label(controls, text=label).grid(row=0, column=column, padx=4, sticky="w")
+            if label == "Type":
+                ttk.Combobox(controls, textvariable=variable, values=("", "ba", "fight", "other", "unknown"), width=width).grid(row=1, column=column, padx=4, pady=(0, 5), sticky="ew")
+            else:
+                ttk.Entry(controls, textvariable=variable, width=width).grid(row=1, column=column, padx=4, pady=(0, 5), sticky="ew")
+            controls.columnconfigure(column, weight=1)
+        ttk.Button(controls, text="Find", command=self._find_workspace).grid(row=1, column=4, padx=6)
+        ttk.Button(controls, text="Scan, then find", command=self._scan_then_find_workspace).grid(row=1, column=5, padx=6)
+        self.workspace_summary = tk.StringVar(value="Search registered videos and reviewed discovery records. Nothing is changed by Find.")
+        ttk.Label(self.workspace_tab, textvariable=self.workspace_summary, wraplength=1100).pack(anchor="w", padx=8)
+        self.workspace_tree = self._tree(self.workspace_tab, ("status", "video_file", "type", "evidence"), selectmode="browse")
+        self.workspace_tree.bind("<<TreeviewSelect>>", lambda _: self._show_workspace_selection())
+        actions = ttk.Frame(self.workspace_tab)
+        actions.pack(fill="x", padx=6)
+        ttk.Button(actions, text="Continue with selected video", command=self._continue_workspace_video).pack(side="left", padx=(0, 6))
+        self.workspace_identity = tk.StringVar(value="Select one candidate to see its Firebird path and related records.")
+        ttk.Label(self.workspace_tab, textvariable=self.workspace_identity, wraplength=1100).pack(anchor="w", padx=8, pady=(6, 0))
+        related = ttk.PanedWindow(self.workspace_tab, orient="horizontal")
+        related.pack(fill="both", expand=True, padx=6, pady=6)
+        target_panel = ttk.Frame(related)
+        toml_panel = ttk.Frame(related)
+        related.add(target_panel, weight=1)
+        related.add(toml_panel, weight=1)
+        ttk.Label(target_panel, text="Tracking targets for selected registered video").pack(anchor="w")
+        self.workspace_target_tree = self._tree(target_panel, ("cell", "analysis", "status"), selectmode="browse")
+        ttk.Label(toml_panel, text="Attached TOMLs / possible unattached TOMLs").pack(anchor="w")
+        self.workspace_toml_tree = self._tree(toml_panel, ("relationship", "toml_file", "evidence"), selectmode="browse")
+
+    def _find_workspace(self) -> None:
+        result = self._run(
+            "Finding session candidates on Firebird…",
+            lambda: self._require_service().find_session_workspace(
+                date=self.workspace_date.get(), act=self.workspace_act.get(),
+                video_type=self.workspace_type.get(), text=self.workspace_text.get(),
+            ),
+        )
+        if result is None:
+            return
+        self.workspace_result = result
+        self.workspace_rows.clear()
+        self._clear_tree(self.workspace_tree)
+        self._clear_tree(self.workspace_target_tree)
+        self._clear_tree(self.workspace_toml_tree)
+        for row in result["candidates"]:
+            item = self._insert_tree_row(self.workspace_tree, (
+                row["candidate_status"], filename_for_display(row["video_path"]),
+                row["video_type"], row["match_evidence"],
+            ))
+            self.workspace_rows[item] = row
+        self.workspace_summary.set(
+            f"{len(result['candidates'])} video candidate(s); {len(result['unattached_tomls'])} possible unattached TOML(s). Find is read-only.")
+        self.workspace_identity.set("Select one candidate to see its Firebird path and related records.")
+
+    def _scan_then_find_workspace(self) -> None:
+        scan = self._run("Scanning approved Firebird roots…", lambda: self._require_service().scan_and_list())
+        if scan is not None:
+            self._find_workspace()
+
+    def _show_workspace_selection(self) -> None:
+        selection = self.workspace_tree.selection()
+        if len(selection) != 1:
+            return
+        candidate = self.workspace_rows[selection[0]]
+        self.workspace_identity.set(
+            f"MP4: {filename_for_display(candidate['video_path'])}\n"
+            f"Firebird path: {candidate['video_path']}\n"
+            f"Status: {candidate['candidate_status']} | Type: {candidate['video_type']} ({candidate['type_evidence']})"
+        )
+        self._clear_tree(self.workspace_target_tree)
+        self._clear_tree(self.workspace_toml_tree)
+        video_id = candidate.get("video_id")
+        target_ids: set[str] = set()
+        if video_id:
+            for target in self.workspace_result.get("targets", []):
+                if target["video_id"] != video_id:
+                    continue
+                target_ids.add(target["tracking_target_id"])
+                self._insert_tree_row(self.workspace_target_tree, (
+                    target["cell_label"], target["analysis_type"], target["target_status"],
+                ))
+            for version in self.workspace_result.get("toml_versions", []):
+                if version["tracking_target_id"] in target_ids:
+                    self._insert_tree_row(self.workspace_toml_tree, (
+                        "attached", filename_for_display(version["toml_registry_path"]), "attached registry version",
+                    ))
+        for toml in self.workspace_result.get("unattached_tomls", []):
+            self._insert_tree_row(self.workspace_toml_tree, (
+                "possible only", filename_for_display(toml["toml_path"]), toml["match_evidence"],
+            ))
+
+    def _continue_workspace_video(self) -> None:
+        selection = self.workspace_tree.selection()
+        if len(selection) != 1:
+            messagebox.showinfo("Find session", "Select one video candidate first.")
+            return
+        candidate = self.workspace_rows[selection[0]]
+        self._queue_video(candidate["video_path"])
+        for item, row in self.intake_rows.items():
+            if row["video_path"] == candidate["video_path"]:
+                row["video_type"] = candidate["video_type"]
+                row["video_id"] = candidate.get("video_id")
+                self._update_tree_row(self.intake_tree, item, (
+                    row["video_type"], "Registered" if row["video_id"] else "Not registered",
+                    filename_for_display(row["video_path"]), row["video_id"] or "",
+                ))
+                self.intake_tree.selection_set(item)
+                self.intake_tree.focus(item)
+                break
+        self._show_selected_video_name()
+        self.notebook.select(self.intake_tab)
 
     def _build_discovery(self) -> None:
         controls = ttk.Frame(self.discovery_tab)

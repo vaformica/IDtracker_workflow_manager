@@ -110,6 +110,35 @@ class RemoteBackendTest(unittest.TestCase):
             "PATH_OR_CONFIGURATION_ERROR",
         )
 
+    def test_session_finder_labels_registered_and_filename_candidates(self) -> None:
+        registered_path = self.video_root / "Camera_1_20260630_1342_FIGHT_ACT1.mp4"
+        discovered_path = self.video_root / "Camera_2_20260630_1500_FIGHT_ACT1.mp4"
+        registered_path.touch()
+        discovered_path.touch()
+        self.assertTrue(self._request("scan_files", {})["ok"])
+        registered = self._request(
+            "register_video",
+            {"video_path": str(registered_path), "video_type": "fight"},
+        )
+        self.assertTrue(registered["ok"])
+
+        response = self._request(
+            "find_session_workspace",
+            {"date": "2026-06-30", "act": "ACT1", "video_type": "fight", "text": "Camera"},
+        )
+
+        self.assertTrue(response["ok"])
+        candidates = response["data"]["candidates"]
+        self.assertEqual(len(candidates), 2)
+        self.assertEqual(candidates[0]["candidate_status"], "REGISTERED")
+        self.assertEqual(candidates[0]["type_evidence"], "registered video type")
+        self.assertIsNone(candidates[1]["video_id"])
+        self.assertEqual(candidates[1]["type_evidence"], "provisional filename token")
+        self.assertEqual(
+            self._request("find_session_workspace", {"date": "bad"})["error"]["code"],
+            "ACTION_ERROR",
+        )
+
     def test_register_and_generate_still_use_server_identity_and_hash(self) -> None:
         video = self.video_root / "fight.mp4"
         video.touch()

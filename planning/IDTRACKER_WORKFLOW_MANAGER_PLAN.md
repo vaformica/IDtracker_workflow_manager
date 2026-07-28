@@ -1,6 +1,6 @@
 # IDtracker Workflow Manager Implementation Plan
 
-Version: SSH/Firebird architecture revision 2026-07-25
+Version: session-workspace revision 2026-07-28
 
 ## 1. Purpose
 
@@ -53,7 +53,8 @@ IDtracker_workflow_manager/
 ```
 
 The shared registry/database is the source of truth. The GUIs are views/actions
-on that registry.
+on that registry. The primary daily view is a single session workspace, not a
+sequence of administrative tables.
 
 The deployed system uses an SSH-only client/server boundary:
 
@@ -191,6 +192,31 @@ This prevents a difficult video/cell from becoming ten unrelated session
 folders.
 
 ## 5. Workflow Stages
+
+### 5.1 Daily session workspace
+
+The ordinary operator path should be short and visual:
+
+```text
+day + act + type (+ optional filename text)
+  -> candidate MP4 filenames
+  -> explicit registration if needed
+  -> one selected video workspace
+  -> still and occupied cells
+  -> its targets and TOML versions
+  -> later: IDtracker run and QC work
+```
+
+The workspace may use filename/path tokens to find candidates, but those are
+only search evidence. It must visibly distinguish registered metadata from
+unregistered discoveries and must never silently decide that a TOML belongs to
+a video. Specialist inventory, attachment, and legacy-review tables remain
+available as advanced tools rather than being the normal starting point.
+
+When an operator selected too many cells, the registry will preserve the
+original target and record an append-only void/restoration decision with a
+reason. It will not hard-delete a scientific record. That correction workflow
+is intentionally separate from initial discovery and target creation.
 
 Long-term model:
 

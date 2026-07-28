@@ -95,6 +95,13 @@ class FakeTransport:
             }
         if action == "list_directory":
             return {"path": None, "entries": []}
+        if action == "find_session_workspace":
+            return {
+                "candidates": [{"video_path": "/firebird/videos/fight.mp4"}],
+                "targets": [],
+                "toml_versions": [],
+                "unattached_tomls": [],
+            }
         if action == "list_tracking_targets":
             return {
                 "targets": [
@@ -244,6 +251,17 @@ class MacClientTest(unittest.TestCase):
         self.assertEqual(
             [call[0] for call in self.transport.calls],
             ["health", "scan_files", "list_discoveries", "list_discoveries"],
+        )
+
+    def test_session_finder_uses_one_read_only_request(self) -> None:
+        result = self._service().find_session_workspace(
+            date="2026-06-30", act="ACT1", video_type="fight", text="Camera",
+        )
+
+        self.assertEqual(result["candidates"][0]["video_path"], "/firebird/videos/fight.mp4")
+        self.assertEqual(
+            self.transport.calls,
+            [("find_session_workspace", {"date": "2026-06-30", "act": "ACT1", "video_type": "fight", "text": "Camera"})],
         )
 
     def test_batch_registration_retains_confirmed_partial_results(self) -> None:

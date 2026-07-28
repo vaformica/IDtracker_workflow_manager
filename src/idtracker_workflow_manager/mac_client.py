@@ -296,6 +296,25 @@ class RemoteIntakeService:
         parameters = {} if remote_path is None else {"remote_path": remote_path}
         return self.transport.request("list_directory", parameters)
 
+    def find_session_workspace(
+        self,
+        *,
+        date: str = "",
+        act: str = "",
+        video_type: str = "",
+        text: str = "",
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Find read-only session candidates and their registered context."""
+
+        result = self.transport.request(
+            "find_session_workspace",
+            {"date": date, "act": act, "video_type": video_type, "text": text},
+        )
+        for field in ("candidates", "targets", "toml_versions", "unattached_tomls"):
+            if not isinstance(result.get(field), list):
+                raise SSHTransportError(f"invalid session-workspace {field}")
+        return result
+
     def list_discovery_queues(self) -> dict[str, list[dict[str, Any]]]:
         videos = self.transport.request(
             "list_discoveries", {"file_kind": "video"}
