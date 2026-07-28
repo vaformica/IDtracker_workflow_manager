@@ -17,8 +17,16 @@ toml_root="$legacy_root/tomls"
 ffmpeg_path="/home/vformic1-swat/miniconda3/envs/ffmpeg_env/bin/ffmpeg"
 ba_video_source="/data/labs/vformic1-swat-lab/2026_Videos/2026_BA/2026_BA_Recorded/Camera_1_40169154_20260629_1319_ACT1.mp4"
 fight_video_source="/data/labs/vformic1-swat-lab/2026_Videos/2026_Fights/2026_Fights_Recorded/Camera_1_40169154_20260630_1342_FIGHT_ACT1.mp4"
+ba_video_source_2="/data/labs/vformic1-swat-lab/2026_Videos/2026_BA/2026_BA_Recorded/Camera_1_40169154_20260627_1316_ACT1.mp4"
+ba_video_source_3="/data/labs/vformic1-swat-lab/2026_Videos/2026_BA/2026_BA_Recorded/Camera_1_40169154_20260627_1614_ACT2.mp4"
+fight_video_source_2="/data/labs/vformic1-swat-lab/2026_Videos/2026_Fights/2026_Fights_Recorded/Camera_1_40169154_20260701_1332_FIGHT_ACT1.mp4"
+fight_video_source_3="/data/labs/vformic1-swat-lab/2026_Videos/2026_Fights/2026_Fights_Recorded/Camera_1_40169154_20260701_1621_FIGHT_ACT2.mp4"
 ba_toml_source="/data/labs/vformic1-swat-lab/2026_Videos/2026_BA/2026_BA_IDTrackerai_files/Camera_1_40169154_20260629_1319_ACT1"
 fight_toml_source="/data/labs/vformic1-swat-lab/2026_Videos/2026_Fights/2026_Fight_IDTracker_Files/Camera_1_40169154_20260630_1342_FIGHT_ACT1"
+ba_toml_source_2="/data/labs/vformic1-swat-lab/2026_Videos/2026_BA/2026_BA_IDTrackerai_files/Camera_1_40169154_20260627_1316_ACT1"
+ba_toml_source_3="/data/labs/vformic1-swat-lab/2026_Videos/2026_BA/2026_BA_IDTrackerai_files/Camera_1_40169154_20260627_1614_ACT2"
+fight_toml_source_2="/data/labs/vformic1-swat-lab/2026_Videos/2026_Fights/2026_Fight_IDTracker_Files/Camera_1_40169154_20260701_1332_FIGHT_ACT1"
+fight_toml_source_3="/data/labs/vformic1-swat-lab/2026_Videos/2026_Fights/2026_Fight_IDTracker_Files/Camera_1_40169154_20260701_1621_FIGHT_ACT2"
 fight_session_source="$fight_toml_source/idtracker_sessions/Camera_1_40169154_20260630_1342_FIGHT_ACT1/Camera_1_40169154_20260630_1342_FIGHT_ACT1__A1"
 dry_run="false"
 
@@ -50,7 +58,7 @@ if [[ "$dry_run" == "true" ]]; then
   rsync -an --exclude '.git/' --exclude 'dist/' --exclude '__pycache__/' \
     --exclude '*.pyc' --exclude '.venv/' --exclude 'venv/' --exclude 'venv-mac/' \
     "$repository_root/" "$firebird_alias:$remote_source/"
-  ssh "$firebird_alias" "test -f '$ba_video_source' && test -f '$fight_video_source' && test -d '$ba_toml_source' && test -d '$fight_toml_source' && test -f '$fight_session_source/session.json' && test -f '$fight_session_source/trajectories/trajectories.npy' && test -x '$ffmpeg_path'"
+  ssh "$firebird_alias" "test -f '$ba_video_source' && test -f '$fight_video_source' && test -f '$ba_video_source_2' && test -f '$ba_video_source_3' && test -f '$fight_video_source_2' && test -f '$fight_video_source_3' && test -d '$ba_toml_source' && test -d '$fight_toml_source' && test -d '$ba_toml_source_2' && test -d '$ba_toml_source_3' && test -d '$fight_toml_source_2' && test -d '$fight_toml_source_3' && test -f '$fight_session_source/session.json' && test -f '$fight_session_source/trajectories/trajectories.npy' && test -x '$ffmpeg_path'"
   echo "Dry run passed. No Firebird files were created or changed."
   exit 0
 fi
@@ -64,9 +72,13 @@ ssh "$firebird_alias" "
   set -e
   mkdir -p '$video_root' '$toml_root/BA' '$toml_root/FIGHT' \\
     '$legacy_root/sessions/FIGHT_A1/trajectories/trajectories_csv'
-  cp -n --preserve=timestamps '$ba_video_source' '$fight_video_source' '$video_root/'
+  cp -n --preserve=timestamps '$ba_video_source' '$fight_video_source' \\
+    '$ba_video_source_2' '$ba_video_source_3' '$fight_video_source_2' '$fight_video_source_3' \\
+    '$video_root/'
   cp -n --preserve=timestamps '$ba_toml_source/'*.toml '$toml_root/BA/'
   cp -n --preserve=timestamps '$fight_toml_source/'*.toml '$toml_root/FIGHT/'
+  cp -n --preserve=timestamps '$ba_toml_source_2/'*.toml '$ba_toml_source_3/'*.toml '$toml_root/BA/'
+  cp -n --preserve=timestamps '$fight_toml_source_2/'*.toml '$fight_toml_source_3/'*.toml '$toml_root/FIGHT/'
   cp -n --preserve=timestamps '$fight_session_source/session.json' \\
     '$legacy_root/sessions/FIGHT_A1/'
   cp -n --preserve=timestamps '$fight_session_source/trajectories/trajectories.npy' \\
@@ -76,6 +88,14 @@ ssh "$firebird_alias" "
     '$legacy_root/sessions/FIGHT_A1/trajectories/trajectories_csv/'
   test -f '$video_root/Camera_1_40169154_20260629_1319_ACT1.mp4'
   test -f '$video_root/Camera_1_40169154_20260630_1342_FIGHT_ACT1.mp4'
+  test -f '$video_root/Camera_1_40169154_20260627_1316_ACT1.mp4'
+  test -f '$video_root/Camera_1_40169154_20260627_1614_ACT2.mp4'
+  test -f '$video_root/Camera_1_40169154_20260701_1332_FIGHT_ACT1.mp4'
+  test -f '$video_root/Camera_1_40169154_20260701_1621_FIGHT_ACT2.mp4'
+  test -f '$toml_root/BA/Camera_1_40169154_20260627_1316_ACT1_A1.toml'
+  test -f '$toml_root/BA/Camera_1_40169154_20260627_1614_ACT2_A1.toml'
+  test -f '$toml_root/FIGHT/Camera_1_40169154_20260701_1332_FIGHT_ACT1_A1.toml'
+  test -f '$toml_root/FIGHT/Camera_1_40169154_20260701_1621_FIGHT_ACT2_A1.toml'
   test -d '$toml_root'
   test -f '$legacy_root/sessions/FIGHT_A1/session.json'
   test -f '$legacy_root/sessions/FIGHT_A1/trajectories/trajectories.npy'
