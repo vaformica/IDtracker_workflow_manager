@@ -87,6 +87,21 @@ class FirebirdConfigTest(unittest.TestCase):
         )
         self.assertEqual(configured.existing_data_roots, (legacy_root,))
 
+    def test_selectable_search_directory_is_limited_to_approved_root(self) -> None:
+        search_root = self.root / "search"
+        nested = search_root / "day_1"
+        nested.mkdir(parents=True)
+        configured = FirebirdBackendConfig.from_mapping(
+            {
+                "registry_root": str(self.registry_root),
+                "video_roots": [str(self.video_root)],
+                "search_roots": [str(search_root)],
+            }
+        )
+        self.assertEqual(configured.canonical_search_directory(nested), nested)
+        with self.assertRaisesRegex(ConfigurationError, "outside configured"):
+            configured.canonical_search_directory(self.video_root)
+
 
 if __name__ == "__main__":
     unittest.main()

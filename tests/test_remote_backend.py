@@ -110,6 +110,24 @@ class RemoteBackendTest(unittest.TestCase):
             "PATH_OR_CONFIGURATION_ERROR",
         )
 
+    def test_folder_search_is_limited_and_scopes_session_results(self) -> None:
+        folder = self.video_root / "selected_day"
+        folder.mkdir()
+        in_folder = folder / "Camera_1_20260630_1342_FIGHT_ACT1.mp4"
+        outside_folder = self.video_root / "Camera_2_20260630_1342_FIGHT_ACT1.mp4"
+        in_folder.touch()
+        outside_folder.touch()
+        self.assertTrue(self._request("scan_files", {})["ok"])
+        browsed = self._request("list_search_directory", {"remote_path": str(folder)})
+        self.assertTrue(browsed["ok"])
+        scoped = self._request(
+            "find_session_workspace",
+            {"date": "20260630", "act": "ACT1", "video_type": "fight", "search_root": str(folder)},
+        )
+        self.assertTrue(scoped["ok"])
+        self.assertEqual(len(scoped["data"]["candidates"]), 1)
+        self.assertEqual(scoped["data"]["candidates"][0]["video_path"], str(in_folder))
+
     def test_session_finder_labels_registered_and_filename_candidates(self) -> None:
         registered_path = self.video_root / "Camera_1_20260630_1342_FIGHT_ACT1.mp4"
         discovered_path = self.video_root / "Camera_2_20260630_1500_FIGHT_ACT1.mp4"

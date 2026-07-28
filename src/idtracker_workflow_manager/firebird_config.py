@@ -38,6 +38,7 @@ class FirebirdBackendConfig:
     registry_root: Path
     video_roots: tuple[Path, ...]
     toml_roots: tuple[Path, ...] = ()
+    search_roots: tuple[Path, ...] = ()
     legacy_roots: tuple[Path, ...] = ()
     ffmpeg_executable: str = "ffmpeg"
     video_extensions: tuple[str, ...] = DEFAULT_VIDEO_EXTENSIONS
@@ -69,6 +70,14 @@ class FirebirdBackendConfig:
         )
         if len(set(toml_roots)) != len(toml_roots):
             raise ConfigurationError("toml_roots must not contain duplicates")
+        raw_search_roots = raw.get("search_roots", [])
+        if not isinstance(raw_search_roots, list):
+            raise ConfigurationError("search_roots must be a list")
+        search_roots = tuple(
+            canonical_absolute_path(path) for path in raw_search_roots
+        )
+        if len(set(search_roots)) != len(search_roots):
+            raise ConfigurationError("search_roots must not contain duplicates")
         raw_legacy_roots = raw.get("legacy_roots", [])
         if not isinstance(raw_legacy_roots, list):
             raise ConfigurationError("legacy_roots must be a list")
@@ -114,6 +123,7 @@ class FirebirdBackendConfig:
             registry_root=registry_root,
             video_roots=video_roots,
             toml_roots=toml_roots,
+            search_roots=search_roots,
             legacy_roots=legacy_roots,
             ffmpeg_executable=ffmpeg,
             video_extensions=extensions,
@@ -191,6 +201,24 @@ class FirebirdBackendConfig:
         """Return unique approved video/TOML roots in configured order."""
 
         return tuple(dict.fromkeys((*self.video_roots, *self.toml_roots)))
+
+    @property
+    def selectable_search_roots(self) -> tuple[Path, ...]:
+        """Return server-approved folders an operator may select in the GUI."""
+
+        return self.search_roots or self.discovery_roots
+
+    def canonical_search_directory(self, path: str | Path) -> Path:
+        candidate = canonical_absolute_path(path)
+        if not any(
+            candidate.is_relative_to(root) for root in self.selectable_search_roots
+        ):
+            raise ConfigurationError(
+                f"folder is outside configured search roots: {candidate}"
+            )
+        if not candidate.is_dir():
+            raise ConfigurationError(f"folder is not a directory: {candidate}")
+        return candidate
 
     @property
     def existing_data_roots(self) -> tuple[Path, ...]:

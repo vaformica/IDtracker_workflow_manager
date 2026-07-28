@@ -89,6 +89,7 @@ cat > "$local_config" <<EOF
   "registry_root": "$registry_root",
   "video_roots": ["$video_root"],
   "toml_roots": ["$toml_root"],
+  "search_roots": ["$test_root"],
   "legacy_roots": ["$video_root", "$legacy_root"],
   "ffmpeg_executable": "$ffmpeg_path",
   "minimum_file_age_seconds": 300,

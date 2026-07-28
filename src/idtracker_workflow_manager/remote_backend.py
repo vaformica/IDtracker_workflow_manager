@@ -144,6 +144,9 @@ class FirebirdBackend:
             "database_exists": self.config.database_path.is_file(),
             "video_roots": [str(root) for root in self.config.video_roots],
             "toml_roots": [str(root) for root in self.config.toml_roots],
+            "search_roots": [
+                str(root) for root in self.config.selectable_search_roots
+            ],
             "legacy_roots": [
                 str(root) for root in self.config.existing_data_roots
             ],
@@ -206,6 +209,33 @@ class FirebirdBackend:
                 entry["name"].casefold(),
             )
         )
+        return {"path": str(directory), "entries": entries}
+
+    def list_search_directory(self, remote_path: str | None = None) -> dict[str, Any]:
+        """Browse only administrator-approved operator search folders."""
+
+        if remote_path is None:
+            return {
+                "path": None,
+                "entries": [
+                    {"name": root.name, "path": str(root), "kind": "root"}
+                    for root in self.config.selectable_search_roots
+                    if root.is_dir()
+                ],
+            }
+        directory = self.config.canonical_search_directory(remote_path)
+        entries = []
+        for child in directory.iterdir():
+            if child.name.startswith(".") or child.is_symlink() or not child.is_dir():
+                continue
+            try:
+                allowed = self.config.canonical_search_directory(child)
+            except ConfigurationError:
+                continue
+            entries.append(
+                {"name": allowed.name, "path": str(allowed), "kind": "directory"}
+            )
+        entries.sort(key=lambda entry: entry["name"].casefold())
         return {"path": str(directory), "entries": entries}
 
     def register_video(
@@ -295,6 +325,7 @@ class FirebirdBackend:
         act: str | None,
         video_type: str | None,
         text: str | None,
+        search_root: str | None,
     ) -> dict[str, Any]:
         """Return a read-only, evidence-labelled view of a daily session.
 
@@ -313,8 +344,15 @@ class FirebirdBackend:
         if normalized_type not in {None, "ba", "fight", "other", "unknown"}:
             raise ValueError("video_type must be ba, fight, other, unknown, or empty")
         normalized_text = text.strip().lower() if text and text.strip() else None
+        selected_root = (
+            self.config.canonical_search_directory(search_root)
+            if search_root and search_root.strip()
+            else None
+        )
 
         def matches(path: str, candidate_type: str) -> bool:
+            if selected_root and not Path(path).is_relative_to(selected_root):
+                return False
             name = Path(path).name
             haystack = f"{name} {path}".lower()
             if date_token and date_token not in haystack.replace("-", ""):
@@ -1086,9 +1124,9 @@ class FirebirdBackend:
             self._require_parameters(
                 action,
                 parameters,
-                allowed=frozenset({"date", "act", "video_type", "text"}),
+                allowed=frozenset({"date", "act", "video_type", "text", "search_root"}),
             )
-            for name in ("date", "act", "video_type", "text"):
+            for name in ("date", "act", "video_type", "text", "search_root"):
                 if name in parameters and parameters[name] is not None and not isinstance(parameters[name], str):
                     raise ProtocolError(f"{name} must be a string or null")
             return self.find_session_workspace(
@@ -1096,7 +1134,16 @@ class FirebirdBackend:
                 act=parameters.get("act"),
                 video_type=parameters.get("video_type"),
                 text=parameters.get("text"),
+                search_root=parameters.get("search_root"),
             )
+        if action == "list_search_directory":
+            self._require_parameters(
+                action, parameters, allowed=frozenset({"remote_path"})
+            )
+            remote_path = parameters.get("remote_path")
+            if remote_path is not None and not isinstance(remote_path, str):
+                raise ProtocolError("remote_path must be a string or null")
+            return self.list_search_directory(remote_path)
         if action == "scan_files":
             self._require_parameters(action, parameters, allowed=frozenset())
             return self.scan_files()

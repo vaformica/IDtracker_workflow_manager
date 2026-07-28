@@ -50,6 +50,7 @@ class RemoteIntakeApp:
         self.workspace_rows: dict[str, dict[str, Any]] = {}
         self.workspace_node_candidates: dict[str, dict[str, Any]] = {}
         self.workspace_toml_nodes: dict[str, dict[str, Any]] = {}
+        self.active_target_labels: set[str] = set()
         self.workspace_result: dict[str, list[dict[str, Any]]] = {}
         self._tree_search_state: dict[str, dict[str, Any]] = {}
         self.current_toml_inspection: dict[str, Any] | None = None
@@ -261,6 +262,7 @@ class RemoteIntakeApp:
         self.workspace_act = tk.StringVar()
         self.workspace_type = tk.StringVar()
         self.workspace_text = tk.StringVar()
+        self.workspace_folder = tk.StringVar()
         for column, (label, variable, width) in enumerate((
             ("Day (YYYY-MM-DD)", self.workspace_date, 14),
             ("Act", self.workspace_act, 8),
@@ -273,6 +275,17 @@ class RemoteIntakeApp:
             else:
                 ttk.Entry(controls, textvariable=variable, width=width).grid(row=1, column=column, padx=4, pady=(0, 5), sticky="ew")
             controls.columnconfigure(column, weight=1)
+        ttk.Label(controls, text="Firebird data folder").grid(
+            row=2, column=0, padx=4, sticky="w"
+        )
+        ttk.Entry(controls, textvariable=self.workspace_folder).grid(
+            row=2, column=1, columnspan=3, padx=4, pady=(0, 5), sticky="ew"
+        )
+        ttk.Button(
+            controls,
+            text="Browse Firebird folders…",
+            command=self._choose_workspace_folder,
+        ).grid(row=2, column=4, columnspan=2, padx=6, sticky="w")
         ttk.Button(controls, text="Find", command=self._find_workspace).grid(row=1, column=4, padx=6)
         ttk.Button(controls, text="Scan, then find", command=self._scan_then_find_workspace).grid(row=1, column=5, padx=6)
         self.workspace_summary = tk.StringVar(value="Search registered videos and reviewed discovery records. Nothing is changed by Find.")
@@ -328,6 +341,7 @@ class RemoteIntakeApp:
             lambda: self._require_service().find_session_workspace(
                 date=self.workspace_date.get(), act=self.workspace_act.get(),
                 video_type=self.workspace_type.get(), text=self.workspace_text.get(),
+                search_root=self.workspace_folder.get(),
             ),
         )
         if result is None:
@@ -397,6 +411,73 @@ class RemoteIntakeApp:
         scan = self._run("Scanning approved Firebird roots…", lambda: self._require_service().scan_and_list())
         if scan is not None:
             self._find_workspace()
+
+    def _choose_workspace_folder(self) -> None:
+        """Let an operator select only a server-approved Firebird directory."""
+
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Choose Firebird data folder")
+        dialog.geometry("760x500")
+        current_path = tk.StringVar(value="Server-approved search folders")
+        rows: dict[str, dict[str, Any]] = {}
+        ttk.Label(dialog, textvariable=current_path).pack(
+            anchor="w", padx=10, pady=(10, 4)
+        )
+        frame = ttk.Frame(dialog)
+        frame.pack(fill="both", expand=True, padx=10, pady=4)
+        frame.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
+        tree = ttk.Treeview(frame, columns=("folder",), show="headings", selectmode="browse")
+        tree.heading("folder", text="Firebird folder")
+        tree.column("folder", width=680, stretch=True)
+        vertical = tk.Scrollbar(frame, orient="vertical", command=tree.yview, width=18)
+        horizontal = tk.Scrollbar(frame, orient="horizontal", command=tree.xview, width=18)
+        tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        tree.grid(row=0, column=0, sticky="nsew")
+        vertical.grid(row=0, column=1, sticky="ns")
+        horizontal.grid(row=1, column=0, sticky="ew")
+
+        loaded_path: dict[str, str | None] = {"value": None}
+
+        def load(path: str | None) -> None:
+            result = self._run(
+                "Loading Firebird folders…",
+                lambda: self._require_service().browse_search_folder(path),
+            )
+            if result is None:
+                return
+            rows.clear()
+            for item in tree.get_children():
+                tree.delete(item)
+            loaded_path["value"] = result.get("path")
+            current_path.set(result.get("path") or "Server-approved search folders")
+            for entry in result.get("entries", []):
+                item = tree.insert("", "end", values=(entry["path"],))
+                rows[item] = entry
+
+        def open_selected() -> None:
+            selection = tree.selection()
+            if len(selection) == 1:
+                load(rows[selection[0]]["path"])
+
+        def use_folder() -> None:
+            selection = tree.selection()
+            if len(selection) == 1:
+                self.workspace_folder.set(rows[selection[0]]["path"])
+            elif loaded_path["value"]:
+                self.workspace_folder.set(loaded_path["value"])
+            else:
+                messagebox.showinfo("Choose Firebird folder", "Select one folder first.", parent=dialog)
+                return
+            dialog.destroy()
+
+        buttons = ttk.Frame(dialog)
+        buttons.pack(fill="x", padx=10, pady=(4, 10))
+        ttk.Button(buttons, text="Open selected", command=open_selected).pack(side="left")
+        ttk.Button(buttons, text="Use selected folder", command=use_folder).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right")
+        tree.bind("<Double-1>", lambda _: open_selected())
+        load(None)
 
     def _show_workspace_selection(self) -> None:
         selection = self.workspace_tree.selection()
@@ -684,6 +765,13 @@ class RemoteIntakeApp:
             ("cell_label", "analysis_type", "status", "target_id"),
             selectmode="extended",
         )
+        self.existing_targets_tree.configure(
+            height=10,
+            displaycolumns=("cell_label", "analysis_type", "status"),
+        )
+        self.existing_targets_tree.column("cell_label", width=80, stretch=False)
+        self.existing_targets_tree.column("analysis_type", width=100, stretch=False)
+        self.existing_targets_tree.column("status", width=180, stretch=True)
         self._load_layout_positions()
 
     def _build_tomls(self) -> None:
@@ -1231,6 +1319,11 @@ class RemoteIntakeApp:
         if result is None:
             return
         self._clear_tree(self.existing_targets_tree)
+        self.active_target_labels = {
+            target["cell_label"]
+            for target in result
+            if target["target_status"] != "VOIDED"
+        }
         for target in result:
             self._insert_tree_row(
                 self.existing_targets_tree,
@@ -1337,6 +1430,15 @@ class RemoteIntakeApp:
             labels = self._target_labels()
         except ValueError as error:
             messagebox.showerror("Occupied cells", str(error))
+            return
+        already_created = sorted(set(labels) & self.active_target_labels)
+        if already_created:
+            messagebox.showinfo(
+                "Targets already exist",
+                "No targets were created. Uncheck these existing cell(s) and "
+                "create only the remaining cells:\n\n"
+                + ", ".join(already_created),
+            )
             return
         if not messagebox.askyesno(
             "Create tracking targets",

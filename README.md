@@ -92,6 +92,11 @@ For ordinary work, confirm a suggested TOML directly beneath its proposed cell
 in the Session Finder tree. The older raw-source/hash/manual-override TOML
 interface is intentionally not part of normal navigation.
 
+The Session Finder accepts either a pasted canonical Firebird data-folder path
+or a folder selected through **Browse Firebird folders…**. The backend restricts
+both choices to administrator-approved search roots; the internal backend JSON
+configuration is not an operator-facing workflow step.
+
 ## Setup
 
 Create and activate a virtual environment from the repository root:
@@ -144,6 +149,7 @@ response. Supported actions through Stage 8 are:
 - `register_video`
 - `list_videos`
 - `find_session_workspace`
+- `list_search_directory`
 - `unregister_video`
 - `void_tracking_targets`
 - `restore_tracking_targets`

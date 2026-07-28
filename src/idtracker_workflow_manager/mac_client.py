@@ -296,6 +296,10 @@ class RemoteIntakeService:
         parameters = {} if remote_path is None else {"remote_path": remote_path}
         return self.transport.request("list_directory", parameters)
 
+    def browse_search_folder(self, remote_path: str | None = None) -> dict[str, Any]:
+        parameters = {} if remote_path is None else {"remote_path": remote_path}
+        return self.transport.request("list_search_directory", parameters)
+
     def find_session_workspace(
         self,
         *,
@@ -303,12 +307,19 @@ class RemoteIntakeService:
         act: str = "",
         video_type: str = "",
         text: str = "",
+        search_root: str = "",
     ) -> dict[str, list[dict[str, Any]]]:
         """Find read-only session candidates and their registered context."""
 
         result = self.transport.request(
             "find_session_workspace",
-            {"date": date, "act": act, "video_type": video_type, "text": text},
+            {
+                "date": date,
+                "act": act,
+                "video_type": video_type,
+                "text": text,
+                "search_root": search_root,
+            },
         )
         for field in ("candidates", "targets", "toml_versions", "unattached_tomls"):
             if not isinstance(result.get(field), list):

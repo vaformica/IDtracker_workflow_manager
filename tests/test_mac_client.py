@@ -263,7 +263,7 @@ class MacClientTest(unittest.TestCase):
         self.assertEqual(result["candidates"][0]["video_path"], "/firebird/videos/fight.mp4")
         self.assertEqual(
             self.transport.calls,
-            [("find_session_workspace", {"date": "2026-06-30", "act": "ACT1", "video_type": "fight", "text": "Camera"})],
+            [("find_session_workspace", {"date": "2026-06-30", "act": "ACT1", "video_type": "fight", "text": "Camera", "search_root": ""})],
         )
 
     def test_batch_registration_retains_confirmed_partial_results(self) -> None:
