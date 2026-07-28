@@ -1,6 +1,6 @@
 # IDtracker Workflow Manager Implementation Plan
 
-Version: session-workspace revision 2026-07-28
+Version: Finder-style workflow reset 2026-07-28
 
 ## 1. Purpose
 
@@ -22,6 +22,42 @@ The new system should remain backwards compatible with existing 2025 and 2026
 data. It should be able to import old TOMLs, existing session folders, old
 post-processing outputs, and scattered Firebird folders without requiring the
 old data to be reorganized first.
+
+## 1.1 Product Direction Reset: Files First, Registry Second
+
+The early prototype incorrectly made internal registry actions such as
+“register video,” raw TOML attachment, and target management into separate
+operator tasks. Those records remain necessary for provenance, multiple users,
+history, duplicate prevention, and later reruns; they are not the right mental
+model for daily laboratory work.
+
+The primary application must instead behave like a Finder-style column browser
+over approved Firebird folders:
+
+```text
+Firebird root -> experiment/day folder -> MP4 -> cells and TOMLs -> approved setup
+```
+
+Firebird is recursively inventoried behind the scenes, but operators see a
+clean virtual folder hierarchy and one selected video at a time. The normal
+workflow is:
+
+1. browse to a session folder;
+2. choose an MP4;
+3. review the still, proposed occupied cells, and proposed TOMLs;
+4. approve or correct the setup once;
+5. send a complete setup to IDtracker;
+6. see run progress, failures, rerun needs, and later QC status.
+
+Filename, path, and TOML-content evidence may generate a suggestion, never an
+automatic scientific association. A visual drag-and-drop interaction may be
+used to express a manual TOML-to-cell decision, but it records an association;
+it never moves, renames, or edits a raw Firebird file.
+
+The user-facing states are `Needs review`, `Setup incomplete`, `Ready to run`,
+`Running`, `Failed`, `Ready for QC`, and `Approved`. “Registered video” and
+`tracking_target_id` are internal implementation details, surfaced only in
+Advanced/Admin audit views.
 
 ## 2. High-Level Architecture
 
@@ -53,8 +89,8 @@ IDtracker_workflow_manager/
 ```
 
 The shared registry/database is the source of truth. The GUIs are views/actions
-on that registry. The primary daily view is a single session workspace, not a
-sequence of administrative tables.
+on that registry. The primary daily view is a Finder-style column browser and
+selected-video setup review, not a sequence of administrative tables.
 
 The deployed system uses an SSH-only client/server boundary:
 

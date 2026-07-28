@@ -467,15 +467,63 @@ Deliverables:
   be unregistered.
 - Tests, documentation, and a Git commit.
 
-## Stage 10: IDtracker Run Manager
+## Stage 10: Finder-Style Session Browser And Setup Approval
 
-Goal: launch and track IDtracker runs against registered targets and TOML
-versions.
+Goal: replace the normal tab-and-table workflow with a Finder-style column
+browser. A lab member should begin with Firebird folders and videos, not with
+database terminology such as “registered video” or “tracking target.”
+
+Normal operator flow:
+
+```text
+Approved Firebird root -> folder/session -> MP4 -> still + cell/TOML review
+                                                -> approve setup once
+```
+
+Deliverables:
+
+- A four-column browser that uses SSH-backed, administrator-approved paths
+  only: Firebird root, subfolder/session, MP4 list, and selected-video review.
+  It must recursively inventory paths behind the scenes while presenting a
+  comprehensible virtual folder hierarchy.
+- MP4 rows that use only operator-facing states: `Needs review`, `Setup
+  incomplete`, `Ready to run`, `Running`, `Failed`, `Ready for QC`, and
+  `Approved`. Do not make “registered” a normal user task or primary label.
+- A selected-video review panel containing a verified still, type/layout,
+  occupied-cell grid, a TOML status for every selected cell, and a distinct
+  unmatched-TOML list. Generate a still only after the video is selected and
+  reuse its verified cache thereafter.
+- Read-only suggestions for cell occupancy and TOML-to-cell matches. Display
+  the evidence and confidence; never infer or attach a match silently.
+- A local draft with one `Approve setup` action. That action may create the
+  internal video/target records required for provenance, but the user sees one
+  reviewed setup decision. It must reject duplicate/contradictory changes,
+  preserve target/TOML history, and leave raw sources untouched.
+- A clear completion summary such as `12 selected cells; 10 approved TOMLs; 2
+  TOMLs missing`. The video becomes `Ready to run` only when its required setup
+  is complete.
+- Remove the existing intake, target, raw TOML, and legacy-review tabs from the
+  normal path. Retain their backend/audit capabilities behind a clearly marked
+  Advanced/Admin entry point only when needed.
+- Focused backend/client tests using the isolated Firebird fixture, updated
+  documentation, and a Git commit.
+
+Non-goals:
+
+- Do not launch IDtracker in this stage.
+- Do not move, rename, rewrite, or require a mounted Firebird raw file.
+- Do not automatically approve suggestions based on names, dates, or paths.
+
+## Stage 11: IDtracker Run Manager
+
+Goal: launch and track IDtracker runs for videos whose setup has been approved
+in the Finder-style browser.
 
 Deliverables:
 
 - `idtracker_runs` table.
-- Mac run/rerun GUI backed by remote Firebird actions.
+- A run queue shown from the browser’s selected-video panel, backed by remote
+  Firebird actions.
 - Duplicate/rerun warnings.
 - Session folder registration.
 - Run status tracking.
@@ -486,11 +534,11 @@ Suggested prompt:
 ```text
 Work in /Users/New/Library/CloudStorage/Dropbox/Projects/Coding_Repositories/IDtracker_workflow_manager.
 
-Implement Stage 10 only: IDtracker run manager.
+Implement Stage 11 only: IDtracker run manager.
 
 Requirements:
 1. Add idtracker_runs table.
-2. Add Mac GUI actions that request Firebird-side IDtracker launch for selected targets with current TOML versions.
+2. Add Mac GUI actions that request Firebird-side IDtracker launch only for selected targets with approved current TOML versions.
 3. Before launch, warn if the target already has complete runs, pending reruns, same TOML hash already run, exclusion, or approved post-processing.
 4. Record session folders and run status.
 5. Do not approve biological data in this GUI.
@@ -499,7 +547,7 @@ Requirements:
 8. Commit the result.
 ```
 
-## Stage 11: Post-processing Integration
+## Stage 12: Post-processing Integration
 
 Goal: attach post-processing attempts to IDtracker runs and produce review
 artifacts.
@@ -520,7 +568,7 @@ Suggested prompt:
 ```text
 Work in /Users/New/Library/CloudStorage/Dropbox/Projects/Coding_Repositories/IDtracker_workflow_manager.
 
-Implement Stage 11 only: post-processing integration.
+Implement Stage 12 only: post-processing integration.
 
 Requirements:
 1. Add postprocessing_runs table.
@@ -532,7 +580,7 @@ Requirements:
 7. Commit the result.
 ```
 
-## Stage 12: QC Review, New Review Rounds, And Final Approved Export
+## Stage 13: QC Review, New Review Rounds, And Final Approved Export
 
 Goal: approve only human-reviewed post-processing outputs and write final data.
 
@@ -554,7 +602,7 @@ Suggested prompt:
 ```text
 Work in /Users/New/Library/CloudStorage/Dropbox/Projects/Coding_Repositories/IDtracker_workflow_manager.
 
-Implement Stage 12 only: QC review rounds and final approved export.
+Implement Stage 13 only: QC review rounds and final approved export.
 
 Requirements:
 1. Add review_rounds and append-only qc_decisions tables.
@@ -569,7 +617,7 @@ Requirements:
 10. Commit the result.
 ```
 
-## Stage 13: Optional Future Automated TOML Creation
+## Stage 14: Optional Future Automated TOML Creation
 
 Do not implement this until the manual registry/TOML workflow is stable.
 
@@ -601,7 +649,8 @@ Requirements:
 
 Use a new chat for implementation once ready.
 
-Stages 0 through 9 are complete. The next implementation unit is Stage 10.
+Stages 0 through 9 are complete as backend/prototype work. The earlier normal
+GUI is superseded. Stage 10 is the current implementation unit.
 Point Codex to:
 
 ```text

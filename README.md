@@ -10,12 +10,17 @@ folders as the source of truth. The central unit will be a stable
 
 ## Current status
 
-Stage 8 adds a simple, read-only Session Finder workspace above the existing
-conservative intake tools. It searches approved registered and discovered
-video records by day, act, type, and filename text, then shows the selected
-video's targets and attached TOML versions together. Filename matches are
-always marked as provisional evidence: search never registers a video, attaches
-a TOML, or changes a target.
+Stages 0 through 9 established a conservative SSH-only Firebird backend,
+recursive inventory, immutable TOML import, still caching, and audit history.
+Their tab-and-table Mac interface is now a prototype rather than the intended
+daily workflow.
+
+Stage 10 is a Finder-style workflow reset. The normal application will browse
+approved Firebird folders in columns, show MP4s with clear setup/run states,
+and let a user review a selected video’s still, cells, and proposed TOMLs in
+one place. The user approves a setup once; “registered video” and database
+target identifiers remain internal provenance details rather than routine
+operator tasks.
 
 Stage 7 adds conservative existing-data inventory and identity review to the
 installable SSH-only Mac application. It recursively inventories only
@@ -81,21 +86,11 @@ still PNGs into a disposable local cache, and display them for cell selection.
 Target creation and every authoritative database mutation will run on
 Firebird. Mac cache paths will never become registry identity.
 
-Stage 9 replaces the separate “New files” table with a
-nested Session Finder tree (MP4 -> cells -> TOMLs), reuses verified stills
-before ffmpeg, and adds audited removal/restoration of mistaken targets plus
-unregistration of unused videos. Neither action deletes a raw Firebird file or
-scientific history. The next implementation unit is Stage 10: IDtracker Run
-Manager.
-
-For ordinary work, confirm a suggested TOML directly beneath its proposed cell
-in the Session Finder tree. The older raw-source/hash/manual-override TOML
-interface is intentionally not part of normal navigation.
-
-The Session Finder accepts either a pasted canonical Firebird data-folder path
-or a folder selected through **Browse Firebird folders…**. The backend restricts
-both choices to administrator-approved search roots; the internal backend JSON
-configuration is not an operator-facing workflow step.
+The backend accepts an approved Firebird data-folder path or a folder selected
+through a safe remote browser; the Finder-style interface will make this the
+starting point rather than exposing backend configuration or raw workflow
+tables. Suggestions remain explicitly reviewable and are never attached or
+approved automatically.
 
 ## Setup
 
