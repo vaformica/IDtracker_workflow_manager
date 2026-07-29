@@ -15,12 +15,14 @@ recursive inventory, immutable TOML import, still caching, and audit history.
 Their tab-and-table Mac interface is now a prototype rather than the intended
 daily workflow.
 
-Stage 10 is a Finder-style workflow reset. The normal application will browse
-approved Firebird folders in columns, show MP4s with clear setup/run states,
-and let a user review a selected video’s still, cells, and proposed TOMLs in
-one place. The user approves a setup once; “registered video” and database
-target identifiers remain internal provenance details rather than routine
-operator tasks.
+Stage 10 delivered a tested Finder-style browser prototype, but operator
+testing showed that persistent folder columns crowd out the actual scientific
+work. Stage 11 is therefore the active redesign: videos and TOMLs arrive in
+central Firebird drop locations, the app recursively inventories them, and a
+cross-session **Needs attention** queue tracks every video/cell through TOML
+setup, IDtracker, Python processing, visual QC, reruns, and final data
+incorporation. The normal workspace will be two-pane—video list plus one large
+review panel—not a file browser or administrative tab set.
 
 Stage 7 adds conservative existing-data inventory and identity review to the
 installable SSH-only Mac application. It recursively inventories only
@@ -86,11 +88,10 @@ still PNGs into a disposable local cache, and display them for cell selection.
 Target creation and every authoritative database mutation will run on
 Firebird. Mac cache paths will never become registry identity.
 
-The backend accepts an approved Firebird data-folder path or a folder selected
-through a safe remote browser; the Finder-style interface will make this the
-starting point rather than exposing backend configuration or raw workflow
-tables. Suggestions remain explicitly reviewable and are never attached or
-approved automatically.
+The backend inventories administrator-approved central Firebird video and TOML
+drop locations. Suggestions remain explicitly reviewable and are never
+attached or approved automatically. Database IDs, raw directory browsing, and
+recovery tools belong behind Advanced/Admin, not in the ordinary workflow.
 
 ## Setup
 

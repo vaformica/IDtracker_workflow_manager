@@ -1,6 +1,6 @@
 # IDtracker Workflow Manager Implementation Plan
 
-Version: Finder-style workflow reset 2026-07-28
+Version: pipeline-queue workflow reset 2026-07-28
 
 ## 1. Purpose
 
@@ -58,6 +58,57 @@ The user-facing states are `Needs review`, `Setup incomplete`, `Ready to run`,
 `Running`, `Failed`, `Ready for QC`, and `Approved`. “Registered video” and
 `tracking_target_id` are internal implementation details, surfaced only in
 Advanced/Admin audit views.
+
+## 1.2 Pipeline Queue: The Actual Daily Product
+
+The workflow manager is a long-lived scientific pipeline, not a one-time
+video/TOML organizer. The operational unit is a **video × cell**: a video can
+have several cells at different stages simultaneously. The system must retain
+every TOML version, run attempt, failure, retry, processing attempt, and QC
+decision for that unit rather than replacing or hiding the earlier record.
+
+```text
+Nightly Firebird upload
+  -> select occupied cells
+  -> find an existing TOML or create one for each selected cell
+  -> explicitly approve TOML-to-video/cell matches
+  -> IDtracker run
+  -> Python post-processing
+  -> visual QC
+  -> approved output ready to incorporate into analysis data
+       or needs re-TOML / rerun / human intervention
+```
+
+The normal product has two views only:
+
+1. **Session workspace.** Raw videos and TOMLs arrive in central Firebird drop
+   locations, not in manually curated nightly folders. The backend recursively
+   inventories those approved central locations and presents a virtual
+   day/session grouping derived from transparent filename/metadata evidence.
+   Uncertain grouping stays labelled as such; a name/date never silently
+   establishes scientific identity. The left side is a searchable, scrollable
+   video list with compact progress counts. The right side reviews one video at
+   a time: large still (with full-screen view), physical cell grid, TOMLs
+   grouped by cell, and a fixed bottom action such as `Save setup and next
+   video`. Raw-folder browsing is an occasional inspection tool, not a normal
+   workflow step. The workspace must stay responsive while stills or remote
+   inspection are prepared.
+2. **Needs attention queue.** A cross-session work queue answers “what needs a
+   person today?” It lists cells missing TOMLs, proposed TOMLs awaiting
+   approval, failed/stalled/incomplete IDtracker or Python work, outputs ready
+   for QC, QC returns needing re-TOML/rerun, and approved outputs not yet
+   incorporated into the analysis-data release.
+
+When a video is selected, the backend must recursively search approved TOML
+locations for TOMLs that contain the exact Firebird video path or filename.
+Filename/cell tokens provide a visibly provisional fallback only. The operator
+approves every association; raw TOMLs stay in place and an immutable registry
+copy records the approved version.
+
+Approved output must never be silently pasted into an analysis data file. The
+final incorporation is an explicit recorded event that identifies the approved
+source output, the target/cell, the destination data release or file version,
+the operator, and the time. Exports/manifests can assist this step.
 
 ## 2. High-Level Architecture
 

@@ -473,11 +473,11 @@ Goal: replace the normal tab-and-table workflow with a Finder-style column
 browser. A lab member should begin with Firebird folders and videos, not with
 database terminology such as “registered video” or “tracking target.”
 
-Implementation status: completed. The normal Mac app now starts in the
-four-column Firebird browser, provides a selected-video still/cell/TOML review
-draft, and saves an explicit reviewed setup through one audited Firebird action.
-Older tooling is hidden behind Advanced/Admin. IDtracker launching remains
-deferred to Stage 11.
+Implementation status: completed as a backend/UI prototype, then superseded
+after hands-on operator testing. Its SSH-only browsing, still cache, TOML
+provenance, and reviewed-setup backend remain reusable. Its four persistent
+columns are not the intended daily interface. Stage 11 replaces them with the
+central-drop pipeline queue and a two-pane session workspace.
 
 Normal operator flow:
 
@@ -520,40 +520,97 @@ Non-goals:
 - Do not move, rename, rewrite, or require a mounted Firebird raw file.
 - Do not automatically approve suggestions based on names, dates, or paths.
 
-## Stage 11: IDtracker Run Manager
+## Stage 11: Central-Drop Pipeline Queue And Session Workspace
 
-Goal: launch and track IDtracker runs for videos whose setup has been approved
-in the Finder-style browser.
+Goal: build the actual everyday interface around one central incoming video
+location and one central TOML location. It must show where every video × cell
+is in the pipeline and make the next human action obvious.
 
 Deliverables:
 
-- `idtracker_runs` table.
-- A run queue shown from the browser’s selected-video panel, backed by remote
-  Firebird actions.
-- Duplicate/rerun warnings.
-- Session folder registration.
-- Run status tracking.
-- Rerun report.
+- A read-only, recursive inventory of administrator-approved central video and
+  TOML drop locations. Do not require lab members to pre-sort files into
+  folders. Present virtual day/session groups from explicit metadata or
+  filename evidence, and visibly label uncertain groupings.
+- A normal home screen called **Needs attention**. It is a searchable,
+  scrollable cross-session queue for: newly found videos, cells needing
+  selection, cells missing TOMLs, suggested TOMLs awaiting approval, failed or
+  incomplete runs/processes, outputs ready for QC, QC rerun requests, and
+  approved output awaiting data incorporation. No database vocabulary in the
+  normal queue.
+- A two-pane **Session workspace** opened from a queue item: left, a compact
+  searchable video list for the virtual session; right, one selected video.
+  The right panel contains a large still with a full-screen control, a physical
+  BA/fight cell grid, check-all/uncheck-all controls, TOMLs grouped by cell,
+  and a fixed bottom `Save setup` / `Save and next video` action. It must fit a
+  normal Mac laptop screen without a hidden primary action.
+- Responsive loading: selecting an MP4 must immediately update its text/state.
+  Still generation/download and deep TOML inspection run without freezing the
+  Tk interface and report their progress/errors visibly.
+- Recursive TOML suggestions for the selected video. Prefer exact video path
+  or video filename inside TOML content; use matching filename/cell tokens only
+  as clearly provisional fallback. Never attach automatically.
+- One audited setup-save operation that records selected cells and explicitly
+  approved TOML matches without moving or editing raw inputs. It must retain
+  earlier TOML/target history and surface setup completeness plainly.
+- A small clearly labelled Advanced/Admin entry point, but no ordinary tabs for
+  raw registry records, target IDs, or manual recovery operations.
+- Tests for central-drop inventory, virtual grouping uncertainty, pipeline
+  queue classification, non-blocking client loading, exact/provisional TOML
+  evidence, and explicit setup approval; documentation and a Git commit.
+
+Non-goals:
+
+- Do not launch IDtracker yet.
+- Do not infer a biological identity or approve a TOML association solely from
+  a name, date, path, or folder.
+- Do not automatically paste outputs into the analysis data file.
 
 Suggested prompt:
 
 ```text
 Work in /Users/New/Library/CloudStorage/Dropbox/Projects/Coding_Repositories/IDtracker_workflow_manager.
 
-Implement Stage 11 only: IDtracker run manager.
+Implement Stage 11 only: central-drop pipeline queue and session workspace.
 
 Requirements:
-1. Add idtracker_runs table.
-2. Add Mac GUI actions that request Firebird-side IDtracker launch only for selected targets with approved current TOML versions.
-3. Before launch, warn if the target already has complete runs, pending reruns, same TOML hash already run, exclusion, or approved post-processing.
-4. Record session folders and run status.
-5. Do not approve biological data in this GUI.
-6. Export needs_idtracker_rerun.csv.
-7. Add tests for duplicate-run warnings, remote launch requests, and run registration.
-8. Commit the result.
+1. Treat approved central Firebird drop locations as the starting point; do not
+   require a person to choose or maintain daily folders.
+2. Build a cross-session needs-attention queue and a compact two-pane session
+   workspace, not persistent Finder columns or a tab collection.
+3. Show one selected video at a time with a large/full-screen still, physical
+   cell grid, TOML status grouped by cell, check-all/uncheck-all, and a fixed
+   visible save/next action.
+4. Search TOMLs recursively and rank exact TOML content references above
+   filename-only evidence; require explicit human approval for every match.
+5. Keep all remote work asynchronous from the Tk event loop so selecting an
+   MP4 does not beachball the app.
+6. Preserve raw files, immutable TOML versions, target history, SSH-only
+   access, and authenticated-user provenance.
+7. Do not launch IDtracker, run Python processing, approve QC, or write the
+   analysis data file in this stage.
+8. Add focused tests, update documentation, and commit the result.
 ```
 
-## Stage 12: Post-processing Integration
+## Stage 12: IDtracker Run Manager And Run-Failure Tracking
+
+Goal: launch and track IDtracker runs for cells whose setup was explicitly
+approved in Stage 11, and make every failed/stalled/incomplete run a visible
+Needs-attention item.
+
+Deliverables:
+
+- `idtracker_runs` table with attempt history, exact TOML version, session path,
+  timestamps, scheduler/process state, log/error references, and retry links.
+- Firebird-side launch/retry actions only for approved current TOMLs; no Mac
+  direct run or mounted filesystem.
+- Run state transitions that feed the Needs-attention queue: queued, running,
+  complete, failed, stalled, cancelled, and needs re-TOML.
+- Duplicate/rerun safeguards and a clear intervention/retry action. Never hide
+  a previous failed attempt.
+- Tests, reports, documentation, and a Git commit.
+
+## Stage 13: Post-processing Integration And Failure Tracking
 
 Goal: attach post-processing attempts to IDtracker runs and produce review
 artifacts.
@@ -574,7 +631,7 @@ Suggested prompt:
 ```text
 Work in /Users/New/Library/CloudStorage/Dropbox/Projects/Coding_Repositories/IDtracker_workflow_manager.
 
-Implement Stage 12 only: post-processing integration.
+Implement Stage 13 only: post-processing integration.
 
 Requirements:
 1. Add postprocessing_runs table.
@@ -586,7 +643,7 @@ Requirements:
 7. Commit the result.
 ```
 
-## Stage 13: QC Review, New Review Rounds, And Final Approved Export
+## Stage 14: QC Review, Data Incorporation, And Final Approved Export
 
 Goal: approve only human-reviewed post-processing outputs and write final data.
 
@@ -608,7 +665,7 @@ Suggested prompt:
 ```text
 Work in /Users/New/Library/CloudStorage/Dropbox/Projects/Coding_Repositories/IDtracker_workflow_manager.
 
-Implement Stage 13 only: QC review rounds and final approved export.
+Implement Stage 14 only: QC review rounds, data incorporation, and final approved export.
 
 Requirements:
 1. Add review_rounds and append-only qc_decisions tables.
@@ -618,12 +675,15 @@ Requirements:
 5. QC choices must include APPROVED, RERUN_IDTRACKER, RERUN_POSTPROCESSING, NEEDS_START_TIME, EXCLUDE_FROM_ANALYSIS, RETURN_TO_UNREVIEWED.
 6. Final statistical data is exported only from the explicitly selected completed review round and its latest APPROVED decisions.
 7. Export approved_final_analysis.csv, approved_manifest.csv, and approved_pdfs/.
-8. Export needs_idtracker_rerun.csv, needs_postprocessing_rerun.csv, needs_start_time.csv, and excluded_from_analysis.csv.
-9. Add tests for review-round scope, decision history, and approved export selection.
-10. Commit the result.
+8. Add an explicit data-incorporation record linking approved output, target,
+   operator, timestamp, and destination analysis-data release/file version;
+   never paste or overwrite analysis data silently.
+9. Export needs_idtracker_rerun.csv, needs_postprocessing_rerun.csv, needs_start_time.csv, and excluded_from_analysis.csv.
+10. Add tests for review-round scope, decision history, approved export selection, and incorporation provenance.
+11. Commit the result.
 ```
 
-## Stage 14: Optional Future Automated TOML Creation
+## Stage 15: Optional Future Automated TOML Creation
 
 Do not implement this until the manual registry/TOML workflow is stable.
 
