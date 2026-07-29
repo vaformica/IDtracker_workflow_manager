@@ -79,6 +79,15 @@ class RemoteBackendTest(unittest.TestCase):
         )
         self.assertFalse(self.registry_root.exists())
 
+    def test_orchestration_status_is_read_only(self) -> None:
+        response = self._request("orchestration_status", {})
+
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["data"]["engine"], "prefect")
+        self.assertEqual(response["data"]["operator_transport"], "ssh_json")
+        self.assertTrue(response["data"]["prototype_only"])
+        self.assertFalse(self.registry_root.exists())
+
     def test_remote_browsing_is_limited_to_configured_root(self) -> None:
         nested = self.video_root / "day_1"
         nested.mkdir()

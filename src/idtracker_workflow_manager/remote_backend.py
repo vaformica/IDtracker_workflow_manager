@@ -27,6 +27,7 @@ from .discovery import (
 )
 from .firebird_config import ConfigurationError, FirebirdBackendConfig
 from .locking import RegistryFileLock, RegistryLockTimeout
+from .prefect_spike import prefect_environment_status
 from .legacy_import import (
     export_legacy_review_reports,
     list_duplicate_candidates,
@@ -154,6 +155,11 @@ class FirebirdBackend:
                 str(root) for root in self.config.existing_data_roots
             ],
         }
+
+    def orchestration_status(self) -> dict[str, Any]:
+        """Report optional Firebird orchestration support without starting it."""
+
+        return prefect_environment_status()
 
     def list_directory(self, remote_path: str | None = None) -> dict[str, Any]:
         """List allowed server-side directories and video files."""
@@ -1548,6 +1554,9 @@ class FirebirdBackend:
         if action == "health":
             self._require_parameters(action, parameters, allowed=frozenset())
             return self.health()
+        if action == "orchestration_status":
+            self._require_parameters(action, parameters, allowed=frozenset())
+            return self.orchestration_status()
         if action == "list_directory":
             self._require_parameters(
                 action, parameters, allowed=frozenset({"remote_path"})

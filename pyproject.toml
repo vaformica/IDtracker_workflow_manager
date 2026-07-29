@@ -10,8 +10,12 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
 
+[project.optional-dependencies]
+orchestration = ["prefect>=3,<4"]
+
 [project.scripts]
 idtracker-firebird-backend = "idtracker_workflow_manager.remote_backend:main"
+idtracker-prefect-spike = "idtracker_workflow_manager.prefect_spike:main"
 idtracker-video-intake = "idtracker_workflow_manager.video_intake:main"
 idtracker-workflow-manager-mac = "idtracker_workflow_manager.mac_app:main"
 
