@@ -263,9 +263,13 @@ class RemoteIntakeApp:
         self.pipeline_items: list[dict[str, Any]] = []
         self.pipeline_title = tk.StringVar(value="Select one video from the queue.")
         ttk.Label(review_panel, textvariable=self.pipeline_title, wraplength=700, font=("TkDefaultFont", 12, "bold")).pack(anchor="w", padx=8, pady=6)
-        self.pipeline_image = ttk.Label(review_panel, text="Still will load without blocking the window.")
+        self.pipeline_image = ttk.Label(
+            review_panel,
+            text="Still will load without blocking the window. Click it to open full screen.",
+            cursor="hand2",
+        )
         self.pipeline_image.pack(fill="both", expand=True, padx=8, pady=4)
-        ttk.Button(review_panel, text="Open still full screen", command=self._open_fullscreen_still).pack(anchor="w", padx=8)
+        self.pipeline_image.bind("<Button-1>", lambda _: self._open_fullscreen_still())
         type_row = ttk.Frame(review_panel); type_row.pack(fill="x", padx=8, pady=4)
         ttk.Label(type_row, text="Video type:").pack(side="left")
         self.pipeline_type = tk.StringVar(value="fight")
