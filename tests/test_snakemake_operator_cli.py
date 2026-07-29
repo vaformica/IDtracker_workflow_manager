@@ -90,6 +90,16 @@ class OperatorCLITest(unittest.TestCase):
         self.assertEqual(status["state"], "ARTIFACT_HASH_MISMATCH")
         self.assertEqual(status["next"], "STOP_AND_INVESTIGATE")
 
+    def test_display_text_is_plain_language_and_numbered(self) -> None:
+        where, action = R4.display_text("RUNNING")
+        self.assertEqual(where, "4 of 8 — IDtracker is running")
+        self.assertEqual(action, "No action needed")
+        where, action = R4.display_text("READY_FOR_QC")
+        self.assertEqual(where, "6 of 8 — Ready for your review")
+        self.assertIn("approve or reject", action)
+        where, action = R4.display_text("POSTPROCESSING")
+        self.assertEqual(where, "5 of 8 — Creating results and review PDF")
+
 
 if __name__ == "__main__":
     unittest.main()

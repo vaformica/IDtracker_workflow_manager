@@ -338,3 +338,52 @@ R7 should extend the same single queue with:
 - safe retry as a new attempt without erasing the failed attempt;
 - automatic transition into post-processing after validated IDtracker output;
 - no client-supplied shell command and no direct Mac access to Firebird files.
+
+### R7 Result
+
+Status: successful isolated submission and monitoring trial on 2026-07-29.
+
+- The Mac may select only a server-configured target ID; commands, Snakefiles,
+  and paths remain server-owned.
+- Submission creates a durable attempt and immediately returns while a detached
+  Firebird coordinator runs Snakemake with the SLURM executor.
+- Active targets cannot be double-submitted; retries create a new attempt and
+  retain failed attempts and logs.
+- The GUI automatically refreshes queued/running work every ten seconds.
+- IDtracker and post-processing phases use plain-language numbered labels.
+- The main table is sparse; **Details…** exposes technical status and can load
+  the last 200 run-log lines into the copyable diagnostic panel.
+- A real isolated submission created attempt
+  `attempt_4c76ec33fc56411e962a42023a627685`, returned immediately as queued,
+  ran Snakemake, correctly found the existing outputs current, imported the QC
+  receipt idempotently, and finished `READY_FOR_QC`.
+- The established approval and incorporation history remained authoritative,
+  so the visible target correctly stayed
+  `8 of 8 — Complete in the test copy`.
+
+### R7 Operator Display
+
+The main GUI table remains intentionally sparse:
+
+- file or target;
+- plain-language numbered pipeline position;
+- next human action;
+- prominent warning only when intervention is required.
+
+The **Details…** window contains internal state, attempt number, coordinator
+PID, timestamps, paths, hashes, and failure information. It can load the last
+200 lines of the Firebird run log into the copyable diagnostic panel.
+
+## Reset Stage R8: Discovery and Missing TOMLs
+
+R8 will add the front of the workflow to the same queue:
+
+- recursively inventory configured central Firebird folders for MP4 and AVI;
+- identify new files by canonical path, filename evidence, content hash, and
+  registry provenance rather than creation or modification dates;
+- find TOMLs whose content references each video;
+- display confirmed TOMLs, suggested cell matches, and missing-cell TOMLs;
+- let the operator confirm occupied cells and create only missing TOMLs;
+- require explicit approval before a target becomes ready for IDtracker;
+- never auto-register, auto-attach, overwrite, or silently infer scientific
+  identity.

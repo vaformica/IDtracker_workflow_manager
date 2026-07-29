@@ -5,5 +5,8 @@
   },
   "qc_database": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r2/work/qc.sqlite",
   "r2_cli": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r2/source/qc_ledger.py",
-  "r3_cli": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r3/source/incorporate.py"
+  "r3_cli": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r3/source/incorporate.py",
+  "r7_cli": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r7/source/run_manager.py",
+  "r7_config": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r7/source/firebird_config.json",
+  "r7_database": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r7/work/runs.sqlite"
 }

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -32,7 +33,58 @@ def load_config(path: Path) -> dict[str, Any]:
         candidate = Path(config[key]).resolve(strict=True)
         if root not in candidate.parents:
             raise ValueError(f"{key} is outside allowed_root")
+    for key in ("r7_database", "r7_cli", "r7_config"):
+        if config.get(key):
+            candidate = Path(config[key]).resolve(strict=False)
+            if root not in candidate.parents:
+                raise ValueError(f"{key} is outside allowed_root")
     return config
+
+
+def display_text(state: str) -> tuple[str, str]:
+    return {
+        "READY_FOR_IDTRACKER": (
+            "2 of 8 — Ready to run IDtracker",
+            "Review setup, then submit",
+        ),
+        "QUEUED": (
+            "3 of 8 — Waiting in the Firebird queue",
+            "No action needed",
+        ),
+        "RUNNING": ("4 of 8 — IDtracker is running", "No action needed"),
+        "POSTPROCESSING": (
+            "5 of 8 — Creating results and review PDF",
+            "No action needed",
+        ),
+        "READY_FOR_QC": (
+            "6 of 8 — Ready for your review",
+            "Open the PDF and approve or reject",
+        ),
+        "APPROVED_AWAITING_INCORPORATION": (
+            "7 of 8 — You approved this result",
+            "Preview adding it to the data",
+        ),
+        "REJECTED_NEEDS_CORRECTION": (
+            "Needs attention — You rejected this result",
+            "Correct the setup and request a rerun",
+        ),
+        "FAILED_NEEDS_ATTENTION": (
+            "Needs attention — Processing failed",
+            "Open Details, then request a retry",
+        ),
+        "RETRY_REQUESTED": (
+            "Retry requested",
+            "Waiting for the new attempt",
+        ),
+        "INCORPORATED_IN_TEST_COPY": (
+            "8 of 8 — Complete in the test copy",
+            "No action needed",
+        ),
+        "ARTIFACT_HASH_MISMATCH": (
+            "STOP — A result file changed",
+            "Open Details and investigate",
+        ),
+    }[state]
 
 
 def target_statuses(config: dict[str, Any]) -> list[dict[str, Any]]:
@@ -86,6 +138,7 @@ def target_statuses(config: dict[str, Any]) -> list[dict[str, Any]]:
                 state = "INCORPORATED_IN_TEST_COPY"
             if not artifacts_valid:
                 state = "ARTIFACT_HASH_MISMATCH"
+            where, action = display_text(state)
             output.append(
                 {
                     "target": target["target_id"],
@@ -95,6 +148,17 @@ def target_statuses(config: dict[str, Any]) -> list[dict[str, Any]]:
                     "artifacts_valid": artifacts_valid,
                     "review": str(review),
                     "review_sha256": target["review_sha256"],
+                    "where": where,
+                    "action": action,
+                    "details": {
+                        "internal_state": state,
+                        "latest_event": event["event_type"],
+                        "event_id": event["event_id"],
+                        "results_path": str(results),
+                        "review_path": str(review),
+                        "results_sha256": target["results_sha256"],
+                        "review_sha256": target["review_sha256"],
+                    },
                     "next": {
                         "READY_FOR_QC": "REVIEW_AND_DECIDE",
                         "APPROVED_AWAITING_INCORPORATION": "PREVIEW_INCORPORATION",
@@ -106,6 +170,98 @@ def target_statuses(config: dict[str, Any]) -> list[dict[str, Any]]:
                     }[state],
                 }
             )
+        output_by_target = {row["target"]: row for row in output}
+        known = set(output_by_target)
+        if config.get("r7_database") and Path(config["r7_database"]).is_file():
+            run_config = json.loads(
+                Path(config["r7_config"]).read_text(encoding="utf-8")
+            )
+            run_connection = sqlite3.connect(config["r7_database"])
+            run_connection.row_factory = sqlite3.Row
+            try:
+                attempts = run_connection.execute(
+                    """
+                    SELECT a.* FROM attempts AS a
+                    JOIN (
+                      SELECT target_id, MAX(attempt_number) AS attempt_number
+                      FROM attempts GROUP BY target_id
+                    ) AS latest USING (target_id, attempt_number)
+                    ORDER BY target_id
+                    """
+                ).fetchall()
+            finally:
+                run_connection.close()
+            attempt_targets = set()
+            for attempt in attempts:
+                attempt_targets.add(attempt["target_id"])
+                if attempt["target_id"] in known:
+                    output_by_target[attempt["target_id"]]["details"][
+                        "latest_run_attempt"
+                    ] = dict(attempt)
+                    output_by_target[attempt["target_id"]]["details"][
+                        "attempt_id"
+                    ] = attempt["attempt_id"]
+                    continue
+                state = {
+                    "FAILED": "FAILED_NEEDS_ATTENTION",
+                }.get(attempt["state"], attempt["state"])
+                target_config = run_config["targets"].get(
+                    attempt["target_id"], {}
+                )
+                receipt = Path(target_config.get("idtracker_receipt", ""))
+                if (
+                    state == "RUNNING"
+                    and attempt["started_at"]
+                    and receipt.is_file()
+                    and receipt.stat().st_mtime
+                    >= datetime.fromisoformat(
+                        attempt["started_at"]
+                    ).timestamp()
+                ):
+                    state = "POSTPROCESSING"
+                where, action = display_text(state)
+                output.append(
+                    {
+                        "target": attempt["target_id"],
+                        "state": state,
+                        "where": where,
+                        "action": action,
+                        "latest_event": state,
+                        "event_id": attempt["attempt_number"],
+                        "artifacts_valid": True,
+                        "review": "",
+                        "review_sha256": "",
+                        "next": action,
+                        "details": {
+                            **dict(attempt),
+                            "display_phase": state,
+                        },
+                    }
+                )
+            configured = run_config["targets"]
+            for target_id in configured:
+                if target_id in known or target_id in attempt_targets:
+                    continue
+                where, action = display_text("READY_FOR_IDTRACKER")
+                output.append(
+                    {
+                        "target": target_id,
+                        "state": "READY_FOR_IDTRACKER",
+                        "where": where,
+                        "action": action,
+                        "latest_event": "READY",
+                        "event_id": 0,
+                        "artifacts_valid": True,
+                        "review": "",
+                        "review_sha256": "",
+                        "next": action,
+                        "details": {
+                            "internal_state": "READY_FOR_IDTRACKER",
+                            "configuration": "server-owned",
+                        },
+                    }
+                )
+        output.sort(key=lambda row: row["target"])
         return output
     finally:
         connection.close()
@@ -133,6 +289,12 @@ def main() -> int:
     retry.add_argument("target")
     retry.add_argument("stage")
     retry.add_argument("--reason", required=True)
+    submit_idtracker = commands.add_parser("submit-idtracker")
+    submit_idtracker.add_argument("target")
+    retry_idtracker = commands.add_parser("retry-idtracker")
+    retry_idtracker.add_argument("target")
+    run_log = commands.add_parser("run-log")
+    run_log.add_argument("target")
     preview = commands.add_parser("preview")
     preview.add_argument("target")
     preview.add_argument("--dataset", required=True, type=Path)
@@ -157,6 +319,25 @@ def main() -> int:
         if arguments.reason:
             command.extend(("--reason", arguments.reason))
         output = run_json(command)
+    elif arguments.command in {
+        "submit-idtracker",
+        "retry-idtracker",
+        "run-log",
+    }:
+        output = run_json(
+            [
+                sys.executable,
+                config["r7_cli"],
+                "--config",
+                config["r7_config"],
+                {
+                    "submit-idtracker": "submit",
+                    "retry-idtracker": "retry",
+                    "run-log": "log",
+                }[arguments.command],
+                arguments.target,
+            ]
+        )
     elif arguments.command == "retry":
         output = run_json(
             [

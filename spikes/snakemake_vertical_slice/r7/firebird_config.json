@@ -1,0 +1,20 @@
+{
+  "allowed_root": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing",
+  "cores": 4,
+  "database": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r7/work/runs.sqlite",
+  "jobs": 2,
+  "latency_wait": 60,
+  "logs_directory": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r7/work/logs",
+  "qc_database": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r2/work/qc.sqlite",
+  "r2_cli": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r2/source/qc_ledger.py",
+  "snakefile": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r1/source/Snakefile",
+  "snakemake": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_venv/bin/snakemake",
+  "targets": {
+    "R1_Camera_1_40169154_20260701_1332_FIGHT_ACT1_A1": {
+      "idtracker_receipt": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r1/work/idtracker/complete.json",
+      "qc_receipt": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r1/work/postprocessing/complete.json",
+      "snakemake_config": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r1/source/firebird_config.json",
+      "working_directory": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r1/source"
+    }
+  }
+}

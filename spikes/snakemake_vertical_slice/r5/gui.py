@@ -29,13 +29,21 @@ CACHE_DIRECTORY = (
 
 def available_actions(state: str) -> tuple[str, ...]:
     return {
-        "READY_FOR_QC": ("open_review", "approve", "reject"),
-        "APPROVED_AWAITING_INCORPORATION": ("open_review", "preview"),
-        "REJECTED_NEEDS_CORRECTION": ("open_review", "retry"),
-        "FAILED_NEEDS_ATTENTION": ("open_review", "retry"),
-        "RETRY_REQUESTED": ("open_review",),
-        "INCORPORATED_IN_TEST_COPY": ("open_review",),
-        "ARTIFACT_HASH_MISMATCH": (),
+        "READY_FOR_IDTRACKER": ("details", "submit"),
+        "QUEUED": ("details",),
+        "RUNNING": ("details",),
+        "POSTPROCESSING": ("details",),
+        "READY_FOR_QC": ("details", "open_review", "approve", "reject"),
+        "APPROVED_AWAITING_INCORPORATION": (
+            "details",
+            "open_review",
+            "preview",
+        ),
+        "REJECTED_NEEDS_CORRECTION": ("details", "open_review", "retry"),
+        "FAILED_NEEDS_ATTENTION": ("details", "retry"),
+        "RETRY_REQUESTED": ("details", "open_review"),
+        "INCORPORATED_IN_TEST_COPY": ("details", "open_review"),
+        "ARTIFACT_HASH_MISMATCH": ("details",),
     }.get(state, ())
 
 
@@ -87,6 +95,7 @@ class WorkflowGUI:
         self.pending_advance_from: str | None = None
         self.prefetch_generation = 0
         self.cache_lock = threading.Lock()
+        self.poll_after_id: str | None = None
         CACHE_DIRECTORY.mkdir(parents=True, exist_ok=True)
         self._build()
         self.root.after(200, self.refresh)
@@ -143,25 +152,21 @@ class WorkflowGUI:
 
         table_frame = ttk.Frame(workflow)
         table_frame.pack(fill="both", expand=True)
-        columns = ("target", "state", "next", "integrity", "cache", "event")
+        columns = ("target", "where", "action", "warning")
         self.tree = ttk.Treeview(
             table_frame, columns=columns, show="headings", selectmode="browse"
         )
         headings = {
             "target": "Target / video",
-            "state": "Current stage",
-            "next": "Next action",
-            "integrity": "Artifacts",
-            "cache": "Review PDF",
-            "event": "Event",
+            "where": "Where it is in the pipeline",
+            "action": "What you need to do",
+            "warning": "Warning",
         }
         widths = {
             "target": 430,
-            "state": 240,
-            "next": 220,
-            "integrity": 100,
-            "cache": 110,
-            "event": 70,
+            "where": 300,
+            "action": 300,
+            "warning": 110,
         }
         for column in columns:
             self.tree.heading(column, text=headings[column])
@@ -197,6 +202,12 @@ class WorkflowGUI:
         actions = ttk.Frame(workflow)
         actions.pack(fill="x")
         self.action_buttons = {
+            "details": ttk.Button(
+                actions, text="Details…", command=self.show_details
+            ),
+            "submit": ttk.Button(
+                actions, text="Submit to IDtracker", command=self.submit_idtracker
+            ),
             "open_review": ttk.Button(
                 actions, text="Open review PDF", command=self.open_review
             ),
@@ -278,7 +289,7 @@ class WorkflowGUI:
             self._set_actions(())
             return
         self.summary.set(
-            f"{row['target']} — {row['state']}. Next: {row['next']}."
+            f"{row['target']} — {row['where']}. {row['action']}."
         )
         self._set_actions(available_actions(row["state"]))
 
@@ -349,22 +360,19 @@ class WorkflowGUI:
         self.rows.clear()
         item_by_target: dict[str, str] = {}
         for row in rows:
-            cache_state = self._cache_state(row)
             item = self.tree.insert(
                 "",
                 "end",
                 values=(
                     row["target"],
-                    row["state"],
-                    row["next"],
-                    "Verified" if row["artifacts_valid"] else "STOP",
-                    cache_state,
-                    row["event_id"],
+                    row["where"],
+                    row["action"],
+                    "" if row["artifacts_valid"] else "STOP",
                 ),
             )
             self.rows[item] = row
             item_by_target[row["target"]] = item
-        self.summary.set(f"{len(rows)} target(s). Select one to continue.")
+        self.summary.set(f"{len(rows)} file target(s). Select one to continue.")
         self._set_actions(())
         if self.pending_advance_from:
             target = next_review_target(rows, self.pending_advance_from)
@@ -377,6 +385,11 @@ class WorkflowGUI:
                 self._selection_changed()
                 self.root.after(100, self.open_review)
         self._prefetch(rows)
+        if self.poll_after_id is not None:
+            self.root.after_cancel(self.poll_after_id)
+            self.poll_after_id = None
+        if any(row["state"] in {"QUEUED", "RUNNING"} for row in rows):
+            self.poll_after_id = self.root.after(10000, self.refresh)
 
     def _cache_state(self, row: dict[str, Any]) -> str:
         try:
@@ -462,10 +475,77 @@ class WorkflowGUI:
     def _mark_cached(self, target: str) -> None:
         for item, row in self.rows.items():
             if row["target"] == target and self.tree.exists(item):
-                values = list(self.tree.item(item, "values"))
-                values[4] = "Cached"
-                self.tree.item(item, values=values)
                 return
+
+    def show_details(self) -> None:
+        row = self._selected()
+        if not row:
+            return
+        window = tk.Toplevel(self.root)
+        window.title(f"Pipeline details — {row['target']}")
+        window.geometry("850x600")
+        window.minsize(650, 420)
+        ttk.Label(
+            window,
+            text=row["where"],
+            font=("", 15, "bold"),
+        ).pack(anchor="w", padx=12, pady=(12, 2))
+        ttk.Label(window, text=row["action"]).pack(
+            anchor="w", padx=12, pady=(0, 10)
+        )
+        frame = ttk.Frame(window)
+        frame.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        text = tk.Text(frame, wrap="none", font=("Menlo", 11))
+        vertical = ttk.Scrollbar(
+            frame,
+            orient="vertical",
+            command=text.yview,
+            style="Large.Vertical.TScrollbar",
+        )
+        horizontal = ttk.Scrollbar(
+            frame,
+            orient="horizontal",
+            command=text.xview,
+            style="Large.Horizontal.TScrollbar",
+        )
+        text.configure(
+            yscrollcommand=vertical.set, xscrollcommand=horizontal.set
+        )
+        text.grid(row=0, column=0, sticky="nsew")
+        vertical.grid(row=0, column=1, sticky="ns")
+        horizontal.grid(row=1, column=0, sticky="ew")
+        frame.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
+        detail = {
+            "file_target": row["target"],
+            "where": row["where"],
+            "next_action": row["action"],
+            "artifacts_valid": row["artifacts_valid"],
+            "review_pdf_cache": self._cache_state(row),
+            **row.get("details", {}),
+        }
+        text.insert("1.0", json.dumps(detail, indent=2, sort_keys=True))
+        text.configure(state="disabled")
+        if row.get("details", {}).get("attempt_id"):
+            ttk.Button(
+                window,
+                text="Load run log into diagnostics",
+                command=lambda: self._load_run_log(row["target"]),
+            ).pack(anchor="w", padx=12, pady=(0, 12))
+
+    def _load_run_log(self, target: str) -> None:
+        self._background(
+            "Loading latest IDtracker run log",
+            lambda: self._remote(["run-log", target]),
+            self._show_run_log,
+        )
+
+    def _show_run_log(self, result: dict[str, Any]) -> None:
+        self.log(
+            "Latest run log "
+            f"({result['attempt_id']} at {result['log_path']}):\n"
+            + "\n".join(result["last_lines"])
+        )
 
     def open_review(self) -> None:
         row = self._selected()
@@ -515,6 +595,21 @@ class WorkflowGUI:
         row = self._selected()
         if not row:
             return
+        if row.get("details", {}).get("attempt_id"):
+            if not messagebox.askyesno(
+                "Start a new attempt",
+                (
+                    "Start a new IDtracker attempt?\n\n"
+                    "The failed attempt and its log will be preserved."
+                ),
+            ):
+                return
+            self._background(
+                "Submitting IDtracker retry",
+                lambda: self._remote(["retry-idtracker", row["target"]]),
+                lambda _result: self.refresh(),
+            )
+            return
         stage = simpledialog.askstring(
             "Retry stage",
             "Stage to rerun (for example IDTRACKER or POSTPROCESS):",
@@ -534,6 +629,24 @@ class WorkflowGUI:
             lambda: self._remote(
                 ["retry", row["target"], stage, "--reason", reason]
             ),
+            lambda _result: self.refresh(),
+        )
+
+    def submit_idtracker(self) -> None:
+        row = self._selected()
+        if not row:
+            return
+        if not messagebox.askyesno(
+            "Submit to IDtracker",
+            (
+                "Submit this server-approved target to IDtracker through "
+                f"Snakemake and SLURM?\n\n{row['target']}"
+            ),
+        ):
+            return
+        self._background(
+            "Submitting target to IDtracker",
+            lambda: self._remote(["submit-idtracker", row["target"]]),
             lambda _result: self.refresh(),
         )
 

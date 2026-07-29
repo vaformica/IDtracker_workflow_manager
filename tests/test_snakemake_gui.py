@@ -18,14 +18,14 @@ class R5GUIContractTest(unittest.TestCase):
     def test_only_state_valid_actions_are_available(self) -> None:
         self.assertEqual(
             GUI.available_actions("READY_FOR_QC"),
-            ("open_review", "approve", "reject"),
+            ("details", "open_review", "approve", "reject"),
         )
         self.assertEqual(
             GUI.available_actions("REJECTED_NEEDS_CORRECTION"),
-            ("open_review", "retry"),
+            ("details", "open_review", "retry"),
         )
         self.assertEqual(
-            GUI.available_actions("ARTIFACT_HASH_MISMATCH"), ()
+            GUI.available_actions("ARTIFACT_HASH_MISMATCH"), ("details",)
         )
 
     def test_remote_command_quotes_operator_values(self) -> None:
