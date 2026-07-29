@@ -93,6 +93,7 @@ def target_statuses(config: dict[str, Any]) -> list[dict[str, Any]]:
                     "latest_event": event["event_type"],
                     "event_id": event["event_id"],
                     "artifacts_valid": artifacts_valid,
+                    "review": str(review),
                     "next": {
                         "READY_FOR_QC": "REVIEW_AND_DECIDE",
                         "APPROVED_AWAITING_INCORPORATION": "PREVIEW_INCORPORATION",
@@ -127,6 +128,10 @@ def main() -> int:
     decide.add_argument("target")
     decide.add_argument("decision", choices=("APPROVED", "REJECTED"))
     decide.add_argument("--reason")
+    retry = commands.add_parser("retry")
+    retry.add_argument("target")
+    retry.add_argument("stage")
+    retry.add_argument("--reason", required=True)
     preview = commands.add_parser("preview")
     preview.add_argument("target")
     preview.add_argument("--dataset", required=True, type=Path)
@@ -151,6 +156,19 @@ def main() -> int:
         if arguments.reason:
             command.extend(("--reason", arguments.reason))
         output = run_json(command)
+    elif arguments.command == "retry":
+        output = run_json(
+            [
+                sys.executable,
+                config["r2_cli"],
+                "--database",
+                config["qc_database"],
+                "retry",
+                arguments.target,
+                arguments.stage,
+                arguments.reason,
+            ]
+        )
     elif arguments.command == "preview":
         output = run_json(
             [

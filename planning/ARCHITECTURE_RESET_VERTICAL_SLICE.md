@@ -253,3 +253,37 @@ The initial prototype should support review, approve/reject with a reason,
 retry request, incorporation preview, and copied-data confirmation. It should
 be tested with the same isolated Firebird targets before any production
 adoption decision.
+
+### R5 Requirements
+
+- one queue rather than multiple workflow tabs;
+- non-blocking SSH calls so selecting or refreshing does not beachball;
+- large, always-visible horizontal and vertical scrollbars on the queue and
+  diagnostic log;
+- a resizable layout that remains usable on a laptop screen;
+- a full diagnostic panel containing timestamps, commands, stdout, stderr, and
+  errors;
+- one-click copying and saving of diagnostic logs;
+- review PDFs downloaded as disposable Mac copies and opened in the normal
+  full-size PDF viewer;
+- destructive or scientific decisions require explicit confirmation;
+- artifact-integrity failure disables every workflow mutation.
+
+### R5 Result
+
+Status: implemented as an isolated Mac GUI prototype on 2026-07-29.
+
+- The GUI presents one resizable queue with current stage, next action,
+  integrity status, and event number.
+- Queue and diagnostic tables have large, permanently visible horizontal and
+  vertical scrollbars.
+- SSH work runs outside the Tk event loop to avoid interface beachballs.
+- The diagnostic panel records timestamps, commands, stdout, stderr, and
+  errors, with Copy, Save, and Clear controls.
+- State-specific buttons support PDF review, approval, rejection with reason,
+  retry requests, and copied-data incorporation preview/confirmation.
+- Artifact hash mismatch enables no mutating action.
+- The review PDF is downloaded as a disposable Mac copy and opened with the
+  normal macOS PDF application.
+- The deployed R4 response includes the verified remote review path required
+  by R5.
