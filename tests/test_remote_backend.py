@@ -173,6 +173,19 @@ class RemoteBackendTest(unittest.TestCase):
         self.assertEqual(item["state"], "Needs cell review")
         self.assertFalse(self.config.database_path.exists())
 
+    def test_setup_approval_accepts_the_ba_cell_layout(self) -> None:
+        video = self.video_root / "Camera_1_20260701_1316_ACT1.mp4"
+        video.touch()
+        response = self._request(
+            "approve_video_setup",
+            {
+                "video_path": str(video), "video_type": "ba",
+                "cell_labels": ["A1", "D5"], "toml_attachments": [],
+            },
+        )
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["data"]["workflow_status"], "Setup incomplete")
+
     def test_session_finder_labels_registered_and_filename_candidates(self) -> None:
         registered_path = self.video_root / "Camera_1_20260630_1342_FIGHT_ACT1.mp4"
         discovered_path = self.video_root / "Camera_2_20260630_1500_FIGHT_ACT1.mp4"

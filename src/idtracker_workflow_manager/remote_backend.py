@@ -593,7 +593,8 @@ class FirebirdBackend:
             raise ValueError("select at least one occupied cell before approval")
         allowed_cells = {
             f"{row}{column}"
-            for row, columns in (("A", range(1, 6)), ("B", range(1, 6)), ("C", range(1, 6)), ("D", range(1, 6)))
+            for row in ("A", "B", "C", "D")
+            for column in range(1, 6)
         } if normalized_type == "ba" else {
             f"{row}{column}"
             for row in ("A", "B", "C") for column in range(1, 5)
