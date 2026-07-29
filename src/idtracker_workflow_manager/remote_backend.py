@@ -26,8 +26,20 @@ from .discovery import (
     scan_discovery_roots,
 )
 from .firebird_config import ConfigurationError, FirebirdBackendConfig
+from .idtracker_runs import (
+    ATTENTION_RUN_STATES,
+    call_scheduler_adapter,
+    export_idtracker_runs_csv,
+    get_idtracker_run,
+    list_idtracker_runs,
+    prepare_idtracker_run,
+    transition_idtracker_run,
+)
 from .locking import RegistryFileLock, RegistryLockTimeout
-from .prefect_spike import prefect_environment_status
+from .prefect_spike import (
+    prefect_environment_status,
+    run_prefect_submission_flow,
+)
 from .legacy_import import (
     export_legacy_review_reports,
     list_duplicate_candidates,
@@ -102,11 +114,19 @@ class FirebirdBackend:
         still_runner: Callable[..., subprocess.CompletedProcess[str]] = (
             subprocess.run
         ),
+        idtracker_runner: Callable[
+            ..., subprocess.CompletedProcess[str]
+        ] = subprocess.run,
+        orchestration_submitter: Callable[
+            [str, Callable[[], dict[str, Any]]], dict[str, Any]
+        ] = run_prefect_submission_flow,
         lock_timeout_seconds: float = 30.0,
     ) -> None:
         self.config = config
         self.user_provider = user_provider
         self.still_runner = still_runner
+        self.idtracker_runner = idtracker_runner
+        self.orchestration_submitter = orchestration_submitter
         self.lock_timeout_seconds = lock_timeout_seconds
 
     def _lock(self) -> RegistryFileLock:
@@ -159,7 +179,12 @@ class FirebirdBackend:
     def orchestration_status(self) -> dict[str, Any]:
         """Report optional Firebird orchestration support without starting it."""
 
-        return prefect_environment_status()
+        return {
+            **prefect_environment_status(),
+            "scheduler_adapter_configured": bool(
+                self.config.idtracker_scheduler_adapter
+            ),
+        }
 
     def list_directory(self, remote_path: str | None = None) -> dict[str, Any]:
         """List allowed server-side directories and video files."""
@@ -349,6 +374,7 @@ class FirebirdBackend:
         records: dict[str, dict[str, Any]] = {}
         target_rows: dict[str, list[dict[str, Any]]] = {}
         current_tomls: set[str] = set()
+        current_runs: dict[str, dict[str, Any]] = {}
         if self.config.database_path.is_file():
             with self._lock(), connect_database(self.config.database_path) as connection:
                 records = {row["video_path"]: dict(row) for row in connection.execute(
@@ -361,7 +387,27 @@ class FirebirdBackend:
                 current_tomls = {row["tracking_target_id"] for row in connection.execute(
                     "SELECT tracking_target_id FROM toml_versions WHERE is_current = 1"
                 ).fetchall()}
+                run_table = connection.execute(
+                    """
+                    SELECT 1 FROM sqlite_master
+                    WHERE type = 'table' AND name = 'idtracker_runs'
+                    """
+                ).fetchone()
+                if run_table is not None:
+                    current_runs = {
+                        row["tracking_target_id"]: dict(row)
+                        for row in connection.execute(
+                            """
+                            SELECT r.*
+                            FROM idtracker_runs AS r
+                            JOIN tracking_targets AS t
+                              ON t.current_idtracker_run_id =
+                                 r.idtracker_run_id
+                            """
+                        ).fetchall()
+                    }
         items: list[dict[str, Any]] = []
+        run_attention: list[dict[str, Any]] = []
         for root in self.config.video_roots:
             if not root.is_dir():
                 continue
@@ -380,7 +426,55 @@ class FirebirdBackend:
                 elif matched < len(targets):
                     state, next_action = "Setup incomplete", "Review TOMLs"
                 else:
-                    state, next_action = "Ready for IDtracker", "Await Stage 12"
+                    runs = [
+                        current_runs.get(target["tracking_target_id"])
+                        for target in targets
+                    ]
+                    actual_runs = [run for run in runs if run is not None]
+                    run_states = {
+                        run["run_state"] for run in actual_runs
+                    }
+                    if run_states & ATTENTION_RUN_STATES:
+                        state = "IDtracker needs attention"
+                        next_action = "Review failed cells"
+                    elif run_states & {"PREPARING", "QUEUED", "RUNNING"}:
+                        state = "IDtracker in progress"
+                        next_action = "Monitor runs"
+                    elif actual_runs and all(
+                        run["run_state"] == "COMPLETE" for run in actual_runs
+                    ) and len(actual_runs) == len(targets):
+                        state = "IDtracker complete"
+                        next_action = "Await Stage 13"
+                    else:
+                        state = "Ready for IDtracker"
+                        next_action = "Submit ready cells"
+                    for target in targets:
+                        run = current_runs.get(target["tracking_target_id"])
+                        if (
+                            run is not None
+                            and run["run_state"] in ATTENTION_RUN_STATES
+                        ):
+                            run_attention.append(
+                                {
+                                    "session": (
+                                        _DATE_TOKEN.search(video.name).group(1)
+                                        if _DATE_TOKEN.search(video.name)
+                                        else "Unsorted date"
+                                    ),
+                                    "video_filename": video.name,
+                                    "video_path": str(video),
+                                    "tracking_target_id": target[
+                                        "tracking_target_id"
+                                    ],
+                                    "cell_label": target["cell_label"],
+                                    "idtracker_run_id": run[
+                                        "idtracker_run_id"
+                                    ],
+                                    "run_state": run["run_state"],
+                                    "error_message": run["error_message"],
+                                    "next_action": "Review and retry explicitly",
+                                }
+                            )
                 token = _DATE_TOKEN.search(video.name)
                 session = token.group(1) if token else "Unsorted date"
                 items.append({
@@ -391,7 +485,14 @@ class FirebirdBackend:
                     "selected_cells": len(targets), "approved_tomls": matched,
                 })
         items.sort(key=lambda item: (item["session"], item["video_filename"].casefold()))
-        return {"items": items}
+        run_attention.sort(
+            key=lambda item: (
+                item["session"],
+                item["video_filename"].casefold(),
+                item["cell_label"],
+            )
+        )
+        return {"items": items, "run_attention": run_attention}
 
     def _matching_source_tomls(self, video_path: Path) -> list[Path]:
         """Read-only TOML discovery for one selected video, without auto-attachment."""
@@ -1482,6 +1583,256 @@ class FirebirdBackend:
             )
         return {"toml_versions": rows}
 
+    def launch_idtracker_run(
+        self,
+        *,
+        tracking_target_id: str,
+        retry_of_idtracker_run_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Prepare and submit one audited attempt through Prefect."""
+
+        authenticated_user = self.user_provider()
+        with self._lock():
+            run = prepare_idtracker_run(
+                self.config.database_path,
+                tracking_target_id=tracking_target_id,
+                runs_directory=self.config.idtracker_runs_directory,
+                created_by=authenticated_user,
+                retry_of_idtracker_run_id=retry_of_idtracker_run_id,
+            )
+            self._audit(
+                action="prepare_idtracker_run",
+                details={
+                    "idtracker_run_id": run["idtracker_run_id"],
+                    "tracking_target_id": tracking_target_id,
+                    "toml_version_id": run["toml_version_id"],
+                    "attempt_number": run["attempt_number"],
+                    "retry_of_idtracker_run_id": retry_of_idtracker_run_id,
+                    "submission_manifest_path": run[
+                        "submission_manifest_path"
+                    ],
+                },
+                authenticated_user=authenticated_user,
+            )
+
+        submission_started = False
+
+        def submit() -> dict[str, Any]:
+            nonlocal submission_started
+            submission_started = True
+            return call_scheduler_adapter(
+                self.config.idtracker_scheduler_adapter,
+                "submit",
+                run,
+                runner=self.idtracker_runner,
+            )
+
+        receipt: dict[str, Any] | None = None
+        try:
+            receipt = self.orchestration_submitter(
+                run["idtracker_run_id"], submit
+            )
+            if (
+                receipt.get("flow_state") != "Completed"
+                or not isinstance(receipt.get("submission"), dict)
+            ):
+                raise ValueError(
+                    receipt.get("error_message")
+                    or "Prefect did not complete IDtracker submission"
+                )
+            submission = receipt["submission"]
+            flow_run_id = receipt.get("prefect_flow_run_id")
+            if not isinstance(flow_run_id, str) or not flow_run_id.strip():
+                raise ValueError(
+                    "Prefect submission omitted prefect_flow_run_id"
+                )
+            scheduler_job_id = submission.get("scheduler_job_id")
+            if (
+                not isinstance(scheduler_job_id, str)
+                or not scheduler_job_id.strip()
+            ):
+                raise ValueError(
+                    "Prefect submission omitted scheduler_job_id"
+                )
+            scheduler_job_id = scheduler_job_id.strip()
+        except Exception as error:
+            flow_run_id = (
+                receipt.get("prefect_flow_run_id")
+                if isinstance(receipt, dict)
+                else None
+            )
+            with self._lock():
+                failed = transition_idtracker_run(
+                    self.config.database_path,
+                    run["idtracker_run_id"],
+                    new_state=(
+                        "STALLED" if submission_started else "FAILED"
+                    ),
+                    reason=(
+                        "scheduler submission outcome is uncertain"
+                        if submission_started
+                        else "Prefect failed before scheduler submission"
+                    ),
+                    updated_by=authenticated_user,
+                    prefect_flow_run_id=flow_run_id,
+                    error_message=str(error) or type(error).__name__,
+                )
+                self._audit(
+                    action="launch_idtracker_run",
+                    details={
+                        "idtracker_run_id": run["idtracker_run_id"],
+                        "tracking_target_id": tracking_target_id,
+                        "status": failed["run_state"],
+                        "prefect_flow_run_id": flow_run_id,
+                        "error": failed["error_message"],
+                    },
+                    authenticated_user=authenticated_user,
+                )
+            raise ValueError(
+                "IDtracker submission did not complete cleanly and was "
+                "preserved as attempt "
+                f"{run['idtracker_run_id']}: {error}"
+            ) from error
+
+        with self._lock():
+            queued = transition_idtracker_run(
+                self.config.database_path,
+                run["idtracker_run_id"],
+                new_state="QUEUED",
+                reason="Prefect completed scheduler submission",
+                updated_by=authenticated_user,
+                prefect_flow_run_id=flow_run_id,
+                scheduler_job_id=scheduler_job_id,
+            )
+            self._audit(
+                action="launch_idtracker_run",
+                details={
+                    "idtracker_run_id": queued["idtracker_run_id"],
+                    "tracking_target_id": tracking_target_id,
+                    "status": queued["run_state"],
+                    "prefect_flow_run_id": queued["prefect_flow_run_id"],
+                    "scheduler_job_id": queued["scheduler_job_id"],
+                    "attempt_number": queued["attempt_number"],
+                },
+                authenticated_user=authenticated_user,
+            )
+        return queued
+
+    def list_runs(
+        self, *, tracking_target_id: str | None = None
+    ) -> dict[str, Any]:
+        if not self.config.database_path.is_file():
+            return {"idtracker_runs": []}
+        with self._lock():
+            rows = list_idtracker_runs(
+                self.config.database_path,
+                tracking_target_id=tracking_target_id,
+            )
+        return {"idtracker_runs": rows}
+
+    def export_runs(self) -> dict[str, Any]:
+        authenticated_user = self.user_provider()
+        with self._lock():
+            output_path = export_idtracker_runs_csv(
+                self.config.database_path,
+                self.config.exports_directory / "idtracker_runs.csv",
+            )
+            output_hash = sha256_file(output_path)
+            self._audit(
+                action="export_idtracker_runs",
+                details={
+                    "output_path": str(output_path),
+                    "output_hash": output_hash,
+                },
+                authenticated_user=authenticated_user,
+            )
+        return {
+            "output_path": str(output_path),
+            "output_hash": output_hash,
+        }
+
+    def refresh_idtracker_run(
+        self, *, idtracker_run_id: str
+    ) -> dict[str, Any]:
+        """Poll the fixed scheduler adapter and reconcile its state."""
+
+        authenticated_user = self.user_provider()
+        with self._lock():
+            run = get_idtracker_run(
+                self.config.database_path, idtracker_run_id
+            )
+        if run["run_state"] not in {"QUEUED", "RUNNING", "STALLED"}:
+            raise ValueError(
+                "only queued, running, or stalled IDtracker runs can be "
+                "cancelled"
+            )
+        status = call_scheduler_adapter(
+            self.config.idtracker_scheduler_adapter,
+            "status",
+            run,
+            runner=self.idtracker_runner,
+        )
+        with self._lock():
+            updated = transition_idtracker_run(
+                self.config.database_path,
+                idtracker_run_id,
+                new_state=status["run_state"],
+                reason="scheduler status refresh",
+                updated_by=authenticated_user,
+                error_message=status.get("error_message"),
+            )
+            self._audit(
+                action="refresh_idtracker_run",
+                details={
+                    "idtracker_run_id": idtracker_run_id,
+                    "run_state": updated["run_state"],
+                    "scheduler_job_id": updated["scheduler_job_id"],
+                    "error_message": updated["error_message"],
+                },
+                authenticated_user=authenticated_user,
+            )
+        return updated
+
+    def cancel_idtracker_run(
+        self, *, idtracker_run_id: str
+    ) -> dict[str, Any]:
+        """Cancel only a known attempt through the fixed scheduler adapter."""
+
+        authenticated_user = self.user_provider()
+        with self._lock():
+            run = get_idtracker_run(
+                self.config.database_path, idtracker_run_id
+            )
+        status = call_scheduler_adapter(
+            self.config.idtracker_scheduler_adapter,
+            "cancel",
+            run,
+            runner=self.idtracker_runner,
+        )
+        if status["run_state"] != "CANCELLED":
+            raise ValueError(
+                "scheduler adapter did not confirm cancellation"
+            )
+        with self._lock():
+            updated = transition_idtracker_run(
+                self.config.database_path,
+                idtracker_run_id,
+                new_state="CANCELLED",
+                reason="operator requested scheduler cancellation",
+                updated_by=authenticated_user,
+                error_message=status.get("error_message"),
+            )
+            self._audit(
+                action="cancel_idtracker_run",
+                details={
+                    "idtracker_run_id": idtracker_run_id,
+                    "run_state": updated["run_state"],
+                    "scheduler_job_id": updated["scheduler_job_id"],
+                },
+                authenticated_user=authenticated_user,
+            )
+        return updated
+
     def scan_legacy_data(self) -> dict[str, Any]:
         authenticated_user = self.user_provider()
         with self._lock():
@@ -1813,6 +2164,61 @@ class FirebirdBackend:
                     "tracking_target_id must be a string or null"
                 )
             return self.list_tomls(tracking_target_id=target_id)
+        if action in {"launch_idtracker_run", "retry_idtracker_run"}:
+            allowed = {"tracking_target_id"}
+            required = {"tracking_target_id"}
+            if action == "retry_idtracker_run":
+                allowed.add("retry_of_idtracker_run_id")
+                required.add("retry_of_idtracker_run_id")
+            self._require_parameters(
+                action,
+                parameters,
+                allowed=frozenset(allowed),
+                required=frozenset(required),
+            )
+            if not isinstance(parameters["tracking_target_id"], str):
+                raise ProtocolError("tracking_target_id must be a string")
+            retry_of = parameters.get("retry_of_idtracker_run_id")
+            if retry_of is not None and not isinstance(retry_of, str):
+                raise ProtocolError(
+                    "retry_of_idtracker_run_id must be a string"
+                )
+            return self.launch_idtracker_run(
+                tracking_target_id=parameters["tracking_target_id"],
+                retry_of_idtracker_run_id=retry_of,
+            )
+        if action == "list_idtracker_runs":
+            self._require_parameters(
+                action,
+                parameters,
+                allowed=frozenset({"tracking_target_id"}),
+            )
+            target_id = parameters.get("tracking_target_id")
+            if target_id is not None and not isinstance(target_id, str):
+                raise ProtocolError(
+                    "tracking_target_id must be a string or null"
+                )
+            return self.list_runs(tracking_target_id=target_id)
+        if action == "export_idtracker_runs":
+            self._require_parameters(
+                action, parameters, allowed=frozenset()
+            )
+            return self.export_runs()
+        if action in {"refresh_idtracker_run", "cancel_idtracker_run"}:
+            self._require_parameters(
+                action,
+                parameters,
+                allowed=frozenset({"idtracker_run_id"}),
+                required=frozenset({"idtracker_run_id"}),
+            )
+            run_id = parameters["idtracker_run_id"]
+            if not isinstance(run_id, str):
+                raise ProtocolError("idtracker_run_id must be a string")
+            if action == "refresh_idtracker_run":
+                return self.refresh_idtracker_run(
+                    idtracker_run_id=run_id
+                )
+            return self.cancel_idtracker_run(idtracker_run_id=run_id)
         if action == "scan_existing_data":
             self._require_parameters(
                 action, parameters, allowed=frozenset()
@@ -1918,6 +2324,15 @@ def dry_run_checks(config: FirebirdBackendConfig) -> dict[str, Any]:
         )
     else:
         ffmpeg_found = shutil.which(config.ffmpeg_executable) is not None
+    scheduler_adapter_found = (
+        None
+        if config.idtracker_scheduler_adapter is None
+        else (
+            Path(config.idtracker_scheduler_adapter).is_file()
+            and os.access(config.idtracker_scheduler_adapter, os.X_OK)
+        )
+    )
+    prefect_installed = prefect_environment_status()["installed"]
 
     checks = {
         "registry_root_exists": config.registry_root.is_dir(),
@@ -1929,6 +2344,11 @@ def dry_run_checks(config: FirebirdBackendConfig) -> dict[str, Any]:
             root.is_dir() for root in config.existing_data_roots
         ),
         "ffmpeg_found": ffmpeg_found,
+        "scheduler_adapter_configured": (
+            config.idtracker_scheduler_adapter is not None
+        ),
+        "scheduler_adapter_found": scheduler_adapter_found,
+        "prefect_installed": prefect_installed,
         "database_exists": config.database_path.is_file(),
     }
     return {
@@ -1940,6 +2360,11 @@ def dry_run_checks(config: FirebirdBackendConfig) -> dict[str, Any]:
                 "all_legacy_roots_exist",
                 "ffmpeg_found",
             )
+        )
+        and scheduler_adapter_found is not False
+        and (
+            config.idtracker_scheduler_adapter is None
+            or prefect_installed
         ),
         "protocol_version": PROTOCOL_VERSION,
         "checks": checks,

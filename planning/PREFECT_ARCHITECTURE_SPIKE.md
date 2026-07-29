@@ -68,3 +68,19 @@ the Prefect UI.
 - Continue exposing operator actions and status through SSH JSON only.
 - Use copied fixtures and the isolated Firebird test registry before any
   production deployment.
+
+## Stage 12 Follow-up
+
+The implemented Stage 12 submission flow was tested with Prefect 3.8.0 against
+a temporary localhost-only persistent server. It completed and returned both a
+Prefect flow-run ID and the fake scheduler job ID.
+
+During this test, Prefect's automatically managed ephemeral server timed out
+twice before the flow began. Starting `prefect server start` explicitly on
+`127.0.0.1` and pointing the client at its `/api` endpoint was stable. The
+server was stopped after the test.
+
+Therefore the isolated Firebird deployment should use an explicitly managed
+localhost-only Prefect server rather than start a new ephemeral server for
+each SSH request. This is an operational recommendation from the local test,
+not authorization to install or start that service on Firebird.

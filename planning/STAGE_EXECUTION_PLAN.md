@@ -642,6 +642,14 @@ setup was explicitly approved in Stage 11, using Prefect on Firebird for
 execution state and retries while keeping SQLite authoritative for scientific
 identity and attempt history.
 
+Implementation status: completed locally with an optional Prefect submission
+flow, authoritative SQLite attempt/state history, immutable manifests, a
+server-owned scheduler adapter contract, explicit retry/cancel/refresh
+operations, Needs-attention reporting, CSV export, and dependency-free fake
+scheduler tests. No real IDtracker job was submitted and no Prefect service or
+adapter was installed on Firebird. Isolated Firebird deployment/testing
+requires separate authorization.
+
 Deliverables:
 
 - `idtracker_runs` table with attempt history, Prefect flow-run identity, exact
@@ -760,8 +768,10 @@ Requirements:
 
 Use a new chat for implementation once ready.
 
-Stages 0 through 11A are complete. The earlier normal GUI is superseded; Stage
-12 is the next implementation unit only after the Prefect spike is reviewed.
+Stages 0 through 12 are complete locally. The earlier normal GUI is
+superseded; Stage 13 is the next implementation unit. Stage 12 still requires
+an explicitly authorized isolated Firebird deployment before it can submit a
+real lab IDtracker job.
 Point Codex to:
 
 ```text

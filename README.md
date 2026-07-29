@@ -28,8 +28,14 @@ primary architecture. Stage 11A therefore adds an isolated Prefect proof of
 concept for Firebird-side execution state, retries, and failure monitoring.
 The scientific SQLite registry remains authoritative and the operator boundary
 remains SSH plus versioned JSON; Prefect is optional infrastructure behind that
-boundary. IDtracker execution, processing, QC, and data incorporation remain
-later stages.
+boundary.
+
+Stage 12 now implements the authoritative IDtracker run manager. It pins every
+attempt to one reviewed TOML version, writes an immutable submission manifest,
+records Prefect and scheduler identities, preserves append-only state history
+and logs, exposes explicit retry/cancel/refresh actions, and adds failures to
+the Needs-attention queue. Processing, QC, and data incorporation remain later
+stages. No production Firebird adapter or Prefect service has been installed.
 
 Stage 7 adds conservative existing-data inventory and identity review to the
 installable SSH-only Mac application. It recursively inventories only
@@ -177,7 +183,7 @@ idtracker-firebird-backend
 ```
 
 It reads one versioned JSON request from standard input and writes one JSON
-response. Supported actions through Stage 10 are:
+response. Supported actions through Stage 12 are:
 
 - `health`
 - `list_directory`
@@ -204,6 +210,13 @@ response. Supported actions through Stage 10 are:
 - `inspect_toml`
 - `attach_toml`
 - `list_toml_versions`
+- `orchestration_status`
+- `launch_idtracker_run`
+- `retry_idtracker_run`
+- `list_idtracker_runs`
+- `refresh_idtracker_run`
+- `cancel_idtracker_run`
+- `export_idtracker_runs`
 - `scan_existing_data`
 - `list_legacy_reviews`
 - `export_legacy_review_reports`
@@ -218,9 +231,9 @@ echo '{"protocol_version":1,"request_id":"check","action":"health","parameters":
 ```
 
 The backend configuration defines the authoritative registry root, allowed
-video roots, TOML discovery roots, ffmpeg executable, supported video
-extensions, the minimum file age, and the number of unchanged scans required
-before a file is considered stable.
+video roots, TOML discovery roots, ffmpeg executable, optional administrator-
+owned IDtracker scheduler adapter, supported video extensions, minimum file
+age, and the number of unchanged scans required before a file is stable.
 
 ### Stage 10 Finder-style workflow
 
@@ -233,7 +246,45 @@ Browsing and suggestions are read-only. Check the cells and suggested TOMLs
 you approve, then use **Approve setup** once. Firebird records the internal
 provenance, preserves an immutable TOML copy, and leaves the raw MP4/TOML in
 place. A video is labelled **Ready to run** only when each selected cell has an
-approved current TOML. IDtracker launching remains a later stage.
+approved current TOML.
+
+### Stage 12 IDtracker run manager
+
+`launch_idtracker_run` accepts only a `tracking_target_id`. It refuses a
+voided/unregistered target, a missing or unreviewed TOML, a registry TOML with
+a changed hash, a duplicate active run, or a target whose earlier attempt was
+not handled through explicit retry.
+
+Firebird writes the immutable manifest under:
+
+```text
+REGISTRY_ROOT/runs/idtracker/TRACKING_TARGET_ID/IDTRACKER_RUN_ID/
+```
+
+The manifest pins the canonical video, cell, analysis, TOML version/hash, log
+paths, and output session path. Prefect then calls one fixed executable from
+the server-owned `idtracker_scheduler_adapter` configuration. A client cannot
+supply an executable, shell fragment, session path, TOML path, or scheduler
+job ID.
+
+The adapter contract is:
+
+```text
+ADAPTER submit --manifest ABSOLUTE_MANIFEST
+ADAPTER status --manifest ABSOLUTE_MANIFEST --scheduler-job-id ID
+ADAPTER cancel --manifest ABSOLUTE_MANIFEST --scheduler-job-id ID
+```
+
+Every adapter response is one JSON object. Submit returns
+`scheduler_job_id`; status/cancel return one of `PREPARING`, `QUEUED`,
+`RUNNING`, `COMPLETE`, `FAILED`, `STALLED`, `CANCELLED`, or `NEEDS_RETOML`.
+Explicit retry creates a new attempt linked to the old one. Nothing overwrites
+the failed attempt.
+
+The real Firebird adapter must use the IDtracker version installed on that
+host. Current IDtracker documentation uses
+`idtrackerai --load parameters.toml --track`; the manager intentionally does
+not assume that Firebird already uses that release or command.
 
 ### Daily and Globus discovery
 

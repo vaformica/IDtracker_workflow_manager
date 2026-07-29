@@ -102,6 +102,30 @@ class FirebirdConfigTest(unittest.TestCase):
         with self.assertRaisesRegex(ConfigurationError, "outside configured"):
             configured.canonical_search_directory(self.video_root)
 
+    def test_scheduler_adapter_is_optional_server_owned_absolute_path(
+        self,
+    ) -> None:
+        self.assertIsNone(self.config.idtracker_scheduler_adapter)
+        configured = FirebirdBackendConfig.from_mapping(
+            {
+                "registry_root": str(self.registry_root),
+                "video_roots": [str(self.video_root)],
+                "idtracker_scheduler_adapter": "/server/admin/adapter",
+            }
+        )
+        self.assertEqual(
+            configured.idtracker_scheduler_adapter,
+            "/server/admin/adapter",
+        )
+        with self.assertRaisesRegex(ConfigurationError, "absolute path"):
+            FirebirdBackendConfig.from_mapping(
+                {
+                    "registry_root": str(self.registry_root),
+                    "video_roots": [str(self.video_root)],
+                    "idtracker_scheduler_adapter": "client-command",
+                }
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,7 @@
     "/data/labs/vformic1-swat-lab/REPLACE_WITH_APPROVED_EXISTING_DATA_ROOT"
   ],
   "ffmpeg_executable": "ffmpeg",
+  "idtracker_scheduler_adapter": "/data/labs/vformic1-swat-lab/REPLACE_WITH_ADMIN_ADAPTER",
   "minimum_file_age_seconds": 300,
   "required_stable_scans": 2,
   "video_extensions": [

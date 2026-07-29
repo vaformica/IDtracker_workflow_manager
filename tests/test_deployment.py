@@ -117,6 +117,120 @@ class DeploymentTest(unittest.TestCase):
             )
             self.assertEqual(completed.returncode, 0, completed.stderr)
 
+        adapter = (
+            REPOSITORY_ROOT
+            / "deployment"
+            / "testing"
+            / "fake_idtracker_scheduler_adapter.py"
+        )
+        completed = subprocess.run(
+            [sys.executable, "-m", "py_compile", str(adapter)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
+    def test_orchestration_install_remains_explicit_in_dry_run(self) -> None:
+        install_prefix = self.root / "installation"
+        completed = subprocess.run(
+            [
+                "bash",
+                str(
+                    REPOSITORY_ROOT
+                    / "deployment"
+                    / "firebird"
+                    / "install_backend.sh"
+                ),
+                "--prefix",
+                str(install_prefix),
+                "--source",
+                str(REPOSITORY_ROOT),
+                "--config",
+                str(self.config_path),
+                "--dry-run",
+                "--with-orchestration",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn(
+            "Would install the optional Prefect orchestration dependencies",
+            completed.stdout,
+        )
+        self.assertFalse(install_prefix.exists())
+
+    def test_fake_scheduler_adapter_has_a_complete_isolated_lifecycle(
+        self,
+    ) -> None:
+        adapter = (
+            REPOSITORY_ROOT
+            / "deployment"
+            / "testing"
+            / "fake_idtracker_scheduler_adapter.py"
+        )
+        session = self.root / "fake-session"
+        session.mkdir()
+        manifest = session / "submission_manifest.json"
+        manifest.write_text(
+            json.dumps(
+                {
+                    "idtracker_run_id": "idrun_fixture",
+                    "session_path": str(session),
+                }
+            ),
+            encoding="utf-8",
+        )
+        submitted = subprocess.run(
+            [
+                sys.executable,
+                str(adapter),
+                "submit",
+                "--manifest",
+                str(manifest),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(submitted.returncode, 0, submitted.stderr)
+        job_id = json.loads(submitted.stdout)["scheduler_job_id"]
+        status = subprocess.run(
+            [
+                sys.executable,
+                str(adapter),
+                "status",
+                "--manifest",
+                str(manifest),
+                "--scheduler-job-id",
+                job_id,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(json.loads(status.stdout)["run_state"], "QUEUED")
+        cancelled = subprocess.run(
+            [
+                sys.executable,
+                str(adapter),
+                "cancel",
+                "--manifest",
+                str(manifest),
+                "--scheduler-job-id",
+                job_id,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            json.loads(cancelled.stdout)["run_state"], "CANCELLED"
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

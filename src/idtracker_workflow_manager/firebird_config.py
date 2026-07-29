@@ -41,6 +41,7 @@ class FirebirdBackendConfig:
     search_roots: tuple[Path, ...] = ()
     legacy_roots: tuple[Path, ...] = ()
     ffmpeg_executable: str = "ffmpeg"
+    idtracker_scheduler_adapter: str | None = None
     video_extensions: tuple[str, ...] = DEFAULT_VIDEO_EXTENSIONS
     minimum_file_age_seconds: int = 300
     required_stable_scans: int = 2
@@ -90,6 +91,18 @@ class FirebirdBackendConfig:
         ffmpeg = str(raw.get("ffmpeg_executable", "ffmpeg")).strip()
         if not ffmpeg:
             raise ConfigurationError("ffmpeg_executable must not be empty")
+        raw_adapter = raw.get("idtracker_scheduler_adapter")
+        scheduler_adapter: str | None = None
+        if raw_adapter is not None:
+            scheduler_adapter = str(raw_adapter).strip()
+            if not scheduler_adapter:
+                raise ConfigurationError(
+                    "idtracker_scheduler_adapter must not be empty"
+                )
+            if not Path(scheduler_adapter).is_absolute():
+                raise ConfigurationError(
+                    "idtracker_scheduler_adapter must be an absolute path"
+                )
 
         raw_extensions = raw.get(
             "video_extensions", list(DEFAULT_VIDEO_EXTENSIONS)
@@ -126,6 +139,7 @@ class FirebirdBackendConfig:
             search_roots=search_roots,
             legacy_roots=legacy_roots,
             ffmpeg_executable=ffmpeg,
+            idtracker_scheduler_adapter=scheduler_adapter,
             video_extensions=extensions,
             minimum_file_age_seconds=minimum_age,
             required_stable_scans=required_stable_scans,
@@ -167,6 +181,10 @@ class FirebirdBackendConfig:
     @property
     def toml_upload_directory(self) -> Path:
         return self.registry_root / "uploads" / "tomls"
+
+    @property
+    def idtracker_runs_directory(self) -> Path:
+        return self.registry_root / "runs" / "idtracker"
 
     @property
     def lock_path(self) -> Path:

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  echo "Usage: $0 --prefix ABSOLUTE_PATH --source ABSOLUTE_REPO_PATH --config ABSOLUTE_CONFIG_PATH [--dry-run] [--replace-config]"
+  echo "Usage: $0 --prefix ABSOLUTE_PATH --source ABSOLUTE_REPO_PATH --config ABSOLUTE_CONFIG_PATH [--dry-run] [--replace-config] [--with-orchestration]"
 }
 
 install_prefix=""
@@ -10,6 +10,7 @@ source_repository=""
 backend_config=""
 dry_run="false"
 replace_config="false"
+with_orchestration="false"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -31,6 +32,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --replace-config)
       replace_config="true"
+      shift
+      ;;
+    --with-orchestration)
+      with_orchestration="true"
       shift
       ;;
     *)
@@ -73,13 +78,22 @@ if [[ "$dry_run" == "true" ]]; then
   else
     echo "Would install configuration only if absent: $installed_config"
   fi
+  if [[ "$with_orchestration" == "true" ]]; then
+    echo "Would install the optional Prefect orchestration dependencies"
+  else
+    echo "Would install the dependency-free backend only"
+  fi
   echo "Would run the backend read-only dry-run check"
   exit 0
 fi
 
 mkdir -p "$install_prefix/config"
 python3 -m venv "$venv_path"
-"$venv_path/bin/python" -m pip install --no-deps "$source_repository"
+if [[ "$with_orchestration" == "true" ]]; then
+  "$venv_path/bin/python" -m pip install "$source_repository[orchestration]"
+else
+  "$venv_path/bin/python" -m pip install --no-deps "$source_repository"
+fi
 
 if [[ -e "$installed_config" && "$replace_config" != "true" ]]; then
   echo "Configuration already exists; leaving it unchanged: $installed_config"

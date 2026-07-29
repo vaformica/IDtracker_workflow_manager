@@ -121,6 +121,50 @@ def run_prefect_spike(
     return receipt
 
 
+def run_prefect_submission_flow(
+    idtracker_run_id: str,
+    submit: Callable[[], dict[str, Any]],
+) -> dict[str, Any]:
+    """Record one scheduler submission in Prefect without automatic retry.
+
+    Submission is deliberately not retried automatically because an ambiguous
+    scheduler response could otherwise create a duplicate scientific run.
+    Explicit retries are new authoritative attempts in SQLite.
+    """
+
+    try:
+        from prefect import flow, task
+        from prefect.context import get_run_context
+    except ImportError as error:
+        raise RuntimeError(
+            "Prefect is not installed on Firebird; install the orchestration "
+            "extra in the isolated backend environment first"
+        ) from error
+
+    flow_identity: dict[str, str] = {}
+
+    @task(retries=0)
+    def submit_once() -> dict[str, Any]:
+        return submit()
+
+    @flow(name="idtracker-firebird-submit", persist_result=False)
+    def submission_flow() -> dict[str, Any]:
+        context = get_run_context()
+        flow_identity["prefect_flow_run_id"] = str(context.flow_run.id)
+        return submit_once()
+
+    state = submission_flow(return_state=True)
+    receipt = {
+        "prefect_flow_run_id": flow_identity.get("prefect_flow_run_id"),
+        "flow_state": state.name,
+    }
+    if state.is_completed():
+        receipt["submission"] = state.result()
+    else:
+        receipt["error_message"] = state.message
+    return receipt
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the isolated spike from a Firebird shell."""
 

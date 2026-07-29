@@ -1507,3 +1507,22 @@ flows locally before any Firebird deployment is considered.
 Do not expose a Prefect web service to Mac operators. Normal access continues
 through SSH. Do not install a Prefect service or worker on Firebird without
 explicit deployment authorization and an isolated test configuration.
+
+## 25. Stage 12 Run Attempt Boundary
+
+Each IDtracker attempt is an append-only `idtracker_runs` record linked to one
+`tracking_target_id` and one exact reviewed `toml_version_id`. Its immutable
+submission manifest pins canonical Firebird paths and SHA-256 evidence before
+the scheduler is called.
+
+Only an administrator-configured absolute adapter path can submit, poll, or
+cancel work. SSH clients send stable IDs only and cannot provide commands,
+TOML paths, output paths, scheduler IDs, or operator names. Scheduler state is
+reconciled to SQLite through the serialized backend. Failed, stalled,
+cancelled, and needs-re-TOML attempts remain visible and can be followed only
+by an explicit linked retry.
+
+The repository includes a state-file fake adapter for isolated tests. A real
+Firebird adapter must be based on the exact installed IDtracker and SLURM
+environment; do not assume current upstream CLI syntax until that environment
+has been checked.
