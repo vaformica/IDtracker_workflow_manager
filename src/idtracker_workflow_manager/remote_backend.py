@@ -394,7 +394,7 @@ class FirebirdBackend:
         return {"items": items}
 
     def _matching_source_tomls(self, video_path: Path) -> list[Path]:
-        """Read-only TOML discovery for one selected MP4, without auto-attachment."""
+        """Read-only TOML discovery for one selected video, without auto-attachment."""
 
         video_stem = video_path.stem.casefold()
         matches: list[Path] = []
@@ -465,10 +465,10 @@ class FirebirdBackend:
                 elif video.name in contents:
                     evidence = "exact video filename found inside TOML; filename supplies cell label"
                 else:
-                    evidence = "filename shares this MP4 stem and contains this cell label"
+                    evidence = "filename shares this video stem and contains this cell label"
             else:
                 status = "Unmatched"
-                evidence = "filename shares this MP4 stem but no recognized cell label was found"
+                evidence = "filename shares this video stem but no recognized cell label was found"
             attachments.append(
                 {
                     "toml_path": str(source),

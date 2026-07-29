@@ -182,6 +182,17 @@ class RemoteBackendTest(unittest.TestCase):
         self.assertEqual(item["state"], "Needs cell review")
         self.assertFalse(self.config.database_path.exists())
 
+    def test_pipeline_queue_includes_configured_avi_videos(self) -> None:
+        video = self.video_root / "Camera_1_20260701_1332_FIGHT_ACT1.avi"
+        video.touch()
+
+        response = self._request("pipeline_queue", {})
+
+        self.assertTrue(response["ok"])
+        self.assertEqual(
+            response["data"]["items"][0]["video_filename"], video.name
+        )
+
     def test_setup_approval_accepts_the_ba_cell_layout(self) -> None:
         video = self.video_root / "Camera_1_20260701_1316_ACT1.mp4"
         video.touch()

@@ -284,6 +284,7 @@ class RemoteIntakeApp:
         ttk.Button(footer, text="Save setup", command=lambda: self._save_pipeline_setup(False)).pack(side="left")
         ttk.Button(footer, text="Save and next video", command=lambda: self._save_pipeline_setup(True)).pack(side="left", padx=6)
         self.pipeline_review: dict[str, Any] | None = None
+        self.pipeline_loading_video_path: str | None = None
         self.pipeline_cell_variables: dict[str, tk.BooleanVar] = {}
         self.pipeline_toml_variables: list[tuple[tk.BooleanVar, dict[str, Any]]] = []
 
@@ -308,24 +309,59 @@ class RemoteIntakeApp:
 
     def _open_pipeline_item(self) -> None:
         selection = self.pipeline_tree.selection()
-        if len(selection) != 1: return
+        if len(selection) != 1:
+            return
         row = self.pipeline_rows[selection[0]]
-        review = self._run("Loading TOML suggestions…", lambda: self._require_service().review_video_setup(row["video_path"]))
-        if review is None: return
-        self.pipeline_review = review
-        self.pipeline_type.set(review["video_type"] if review["video_type"] in {"ba", "fight"} else "fight")
-        self.pipeline_title.set(f"{review['video_filename']} — {row['state']}. Next: {row['next_action']}")
-        self._render_pipeline_review()
+        # A previously displayed draft must never be saved while a new video is
+        # still being read from Firebird.
+        self.pipeline_review = None
+        self.pipeline_loading_video_path = row["video_path"]
+        self.pipeline_cell_variables = {}
+        self.pipeline_toml_variables = []
+        for frame in (self.pipeline_cells_frame, self.pipeline_tomls_frame):
+            for child in frame.winfo_children():
+                child.destroy()
+        self.pipeline_summary.set("Searching Firebird TOMLs; setup cannot be saved yet.")
+        self.pipeline_title.set(f"{row['video_filename']} — searching central TOMLs…")
         self.pipeline_image.configure(image="", text="Preparing verified still on Firebird…")
-        threading.Thread(target=self._load_pipeline_still, args=(row["video_path"],), daemon=True).start()
+        threading.Thread(target=self._load_pipeline_item, args=(row,), daemon=True).start()
+
+    def _load_pipeline_item(self, row: dict[str, Any]) -> None:
+        try:
+            review = self._require_service().review_video_setup(row["video_path"])
+        except Exception as error:
+            message = f"Could not load TOML suggestions: {error}"
+            self.root.after(0, lambda: self.pipeline_title.set(message))
+            return
+
+        def show_review() -> None:
+            if self.pipeline_loading_video_path != row["video_path"]:
+                return
+            self.pipeline_review = review
+            self.pipeline_type.set(review["video_type"] if review["video_type"] in {"ba", "fight"} else "fight")
+            self.pipeline_title.set(f"{review['video_filename']} — {row['state']}. Next: {row['next_action']}")
+            self._render_pipeline_review()
+
+        self.root.after(0, show_review)
+        self._load_pipeline_still(row["video_path"])
 
     def _load_pipeline_still(self, video_path: str) -> None:
         try:
             preview = self._require_service().prepare_review_still(video_path)
         except Exception as error:
-            self.root.after(0, lambda: self.pipeline_image.configure(text=f"Still unavailable: {error}"))
+            message = f"Still unavailable: {error}"
+            self.root.after(
+                0,
+                lambda: (
+                    self.pipeline_image.configure(text=message)
+                    if self.pipeline_loading_video_path == video_path
+                    else None
+                ),
+            )
             return
         def show() -> None:
+            if self.pipeline_loading_video_path != video_path:
+                return
             image = tk.PhotoImage(file=str(preview.local_cache_path))
             factor = max(1, (image.width() + 799) // 800, (image.height() + 459) // 460)
             self.preview_image = image.subsample(factor, factor) if factor > 1 else image
