@@ -1,0 +1,79 @@
+from pathlib import Path
+
+
+SPIKE_ROOT = Path(workflow.basedir)
+STEP = SPIKE_ROOT / "step.py"
+VIDEO = SPIKE_ROOT / config["video"]
+TOML = SPIKE_ROOT / config["toml"]
+QC_DECISION = SPIKE_ROOT / config["qc_decision"]
+WORK = SPIKE_ROOT / config.get("work_directory", "work")
+TARGET = config["target"]
+
+
+rule all:
+    input:
+        WORK / "final" / "approved_record.json"
+
+
+rule validate_inputs:
+    input:
+        video=VIDEO,
+        toml=TOML,
+    output:
+        WORK / "validated" / "inputs.json"
+    shell:
+        """
+        python3 {STEP:q} validate \
+          --target {TARGET:q} \
+          --input {input.video:q} \
+          --input {input.toml:q} \
+          --output {output:q}
+        """
+
+
+rule simulate_idtracker:
+    input:
+        validation=WORK / "validated" / "inputs.json",
+        video=VIDEO,
+        toml=TOML,
+    output:
+        WORK / "idtracker" / "complete.json"
+    shell:
+        """
+        python3 {STEP:q} idtracker \
+          --target {TARGET:q} \
+          --input {input.validation:q} \
+          --input {input.video:q} \
+          --input {input.toml:q} \
+          --output {output:q}
+        """
+
+
+rule simulate_postprocessing:
+    input:
+        WORK / "idtracker" / "complete.json"
+    output:
+        WORK / "postprocessing" / "complete.json"
+    shell:
+        """
+        python3 {STEP:q} postprocess \
+          --target {TARGET:q} \
+          --input {input:q} \
+          --output {output:q}
+        """
+
+
+rule approve_after_human_qc:
+    input:
+        postprocessing=WORK / "postprocessing" / "complete.json",
+        decision=QC_DECISION,
+    output:
+        WORK / "final" / "approved_record.json"
+    shell:
+        """
+        python3 {STEP:q} approve \
+          --target {TARGET:q} \
+          --input {input.postprocessing:q} \
+          --decision {input.decision:q} \
+          --output {output:q}
+        """

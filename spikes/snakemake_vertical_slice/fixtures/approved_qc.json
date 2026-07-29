@@ -1,0 +1,5 @@
+{
+  "decision": "APPROVED",
+  "operator": "isolated-spike",
+  "reason": "Simulated visual QC for dependency-graph testing"
+}

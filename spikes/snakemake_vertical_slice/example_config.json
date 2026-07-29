@@ -1,0 +1,7 @@
+{
+  "video": "fixtures/example_video.mp4",
+  "toml": "fixtures/example_A1.toml",
+  "qc_decision": "fixtures/approved_qc.json",
+  "target": "example_video_A1",
+  "work_directory": "work"
+}
