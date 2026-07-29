@@ -16,3 +16,16 @@ problem.
 
 Only actions valid for the selected state are enabled. Incorporation remains
 limited by R3 to a copied test dataset beneath the isolated Firebird root.
+
+## Rapid review cache
+
+Review PDFs are cached by their Firebird-authoritative SHA-256 under:
+
+```text
+~/Library/Caches/IDtrackerWorkflowManager/reviews/
+```
+
+The next five reviewable PDFs are downloaded and verified in the background.
+Opening a cached review requires no new transfer. After an approval or
+rejection, the GUI selects and opens the next verified target automatically.
+The queue shows whether each PDF is cached.

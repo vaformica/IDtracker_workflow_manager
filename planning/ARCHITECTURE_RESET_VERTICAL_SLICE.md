@@ -287,3 +287,54 @@ Status: implemented as an isolated Mac GUI prototype on 2026-07-29.
   normal macOS PDF application.
 - The deployed R4 response includes the verified remote review path required
   by R5.
+
+## Reset Stage R6: Rapid Review
+
+Goal: make consecutive human approvals fast without weakening artifact
+verification.
+
+Requirements:
+
+- cache review PDFs under the Mac user cache directory by SHA-256;
+- verify every downloaded PDF against the Firebird-authoritative hash before
+  making it available;
+- prefetch the next five reviewable PDFs in the background;
+- open an already verified cached PDF without another SSH transfer;
+- display cache status directly in the queue;
+- after approval or rejection, select and open the next verified
+  `READY_FOR_QC` target automatically;
+- never advance into a target with an artifact-integrity failure;
+- keep cache files disposable and scientifically non-authoritative.
+
+### R6 Result
+
+Status: successful rapid-review implementation on 2026-07-29.
+
+- R4 now returns the authoritative review-PDF SHA-256 with each status row.
+- R5 caches PDFs by hash and verifies partial downloads before atomic cache
+  promotion.
+- The GUI prefetches up to five upcoming review PDFs without blocking Tk.
+- Approval and rejection refresh the queue, select the next verified
+  `READY_FOR_QC` target, and open its cached PDF.
+- The queue reports `Cached`, `Not cached`, or `Unavailable`.
+- The real 668,140-byte R1 review PDF was prefetched and its local cache hash
+  matched Firebird:
+  `ccd07f4f67f96e401bdb9c9fec319ea1c6c114841a8e2f708ff4abce82e34a16`.
+- Cached files remain disposable display copies and are never used as
+  scientific authority.
+
+## Reset Stage R7: IDtracker Submission and Monitoring
+
+R7 is the next planned stage. The current GUI begins at completed
+post-processing review; it does not yet submit a new target to IDtracker.
+
+R7 should extend the same single queue with:
+
+- `READY_FOR_IDTRACKER`, `QUEUED`, `RUNNING`, `FAILED`, and
+  `READY_FOR_POSTPROCESSING` states;
+- explicit submission of approved video/TOML targets through the tested
+  Snakemake SLURM executor;
+- SLURM job ID, submission time, elapsed state, and failure diagnostics;
+- safe retry as a new attempt without erasing the failed attempt;
+- automatic transition into post-processing after validated IDtracker output;
+- no client-supplied shell command and no direct Mac access to Firebird files.

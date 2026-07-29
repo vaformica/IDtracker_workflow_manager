@@ -4,11 +4,11 @@
 from __future__ import annotations
 
 from datetime import datetime
+import hashlib
 import json
 from pathlib import Path
 import shlex
 import subprocess
-import tempfile
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -21,6 +21,10 @@ DEFAULT_REMOTE_DIRECTORY = (
     "snakemake_r4/source"
 )
 DEFAULT_REMOTE_COMMAND = "python3 workflow.py --config firebird_config.json"
+PREFETCH_LIMIT = 5
+CACHE_DIRECTORY = (
+    Path.home() / "Library" / "Caches" / "IDtrackerWorkflowManager" / "reviews"
+)
 
 
 def available_actions(state: str) -> tuple[str, ...]:
@@ -42,6 +46,35 @@ def remote_shell_command(
     return f"cd {shlex.quote(remote_directory)} && {shlex.join(command)}"
 
 
+def sha256_path(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def cached_review_path(review_sha256: str, cache_directory: Path) -> Path:
+    if len(review_sha256) != 64 or any(
+        character not in "0123456789abcdef" for character in review_sha256
+    ):
+        raise ValueError("invalid review SHA-256")
+    return cache_directory / f"{review_sha256}.pdf"
+
+
+def next_review_target(
+    rows: list[dict[str, Any]], completed_target: str
+) -> str | None:
+    for row in rows:
+        if (
+            row["target"] != completed_target
+            and row["state"] == "READY_FOR_QC"
+            and row["artifacts_valid"]
+        ):
+            return row["target"]
+    return None
+
+
 class WorkflowGUI:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -51,6 +84,10 @@ class WorkflowGUI:
         self.rows: dict[str, dict[str, Any]] = {}
         self.busy = False
         self.log_lines: list[str] = []
+        self.pending_advance_from: str | None = None
+        self.prefetch_generation = 0
+        self.cache_lock = threading.Lock()
+        CACHE_DIRECTORY.mkdir(parents=True, exist_ok=True)
         self._build()
         self.root.after(200, self.refresh)
 
@@ -106,7 +143,7 @@ class WorkflowGUI:
 
         table_frame = ttk.Frame(workflow)
         table_frame.pack(fill="both", expand=True)
-        columns = ("target", "state", "next", "integrity", "event")
+        columns = ("target", "state", "next", "integrity", "cache", "event")
         self.tree = ttk.Treeview(
             table_frame, columns=columns, show="headings", selectmode="browse"
         )
@@ -115,6 +152,7 @@ class WorkflowGUI:
             "state": "Current stage",
             "next": "Next action",
             "integrity": "Artifacts",
+            "cache": "Review PDF",
             "event": "Event",
         }
         widths = {
@@ -122,6 +160,7 @@ class WorkflowGUI:
             "state": 240,
             "next": 220,
             "integrity": 100,
+            "cache": 110,
             "event": 70,
         }
         for column in columns:
@@ -308,7 +347,9 @@ class WorkflowGUI:
     def _show_rows(self, rows: list[dict[str, Any]]) -> None:
         self.tree.delete(*self.tree.get_children())
         self.rows.clear()
+        item_by_target: dict[str, str] = {}
         for row in rows:
+            cache_state = self._cache_state(row)
             item = self.tree.insert(
                 "",
                 "end",
@@ -317,34 +358,121 @@ class WorkflowGUI:
                     row["state"],
                     row["next"],
                     "Verified" if row["artifacts_valid"] else "STOP",
+                    cache_state,
                     row["event_id"],
                 ),
             )
             self.rows[item] = row
+            item_by_target[row["target"]] = item
         self.summary.set(f"{len(rows)} target(s). Select one to continue.")
         self._set_actions(())
+        if self.pending_advance_from:
+            target = next_review_target(rows, self.pending_advance_from)
+            self.pending_advance_from = None
+            if target and target in item_by_target:
+                item = item_by_target[target]
+                self.tree.selection_set(item)
+                self.tree.focus(item)
+                self.tree.see(item)
+                self._selection_changed()
+                self.root.after(100, self.open_review)
+        self._prefetch(rows)
+
+    def _cache_state(self, row: dict[str, Any]) -> str:
+        try:
+            cached = cached_review_path(
+                row["review_sha256"], CACHE_DIRECTORY
+            )
+        except (KeyError, ValueError):
+            return "Unavailable"
+        if cached.is_file() and sha256_path(cached) == row["review_sha256"]:
+            return "Cached"
+        return "Not cached"
+
+    def _download_review(self, row: dict[str, Any]) -> Path:
+        with self.cache_lock:
+            return self._download_review_locked(row)
+
+    def _download_review_locked(self, row: dict[str, Any]) -> Path:
+        cached = cached_review_path(row["review_sha256"], CACHE_DIRECTORY)
+        if cached.is_file():
+            if sha256_path(cached) == row["review_sha256"]:
+                return cached
+            cached.unlink()
+            self.log(f"Removed invalid cached PDF: {cached}")
+        partial = cached.with_suffix(".partial")
+        partial.unlink(missing_ok=True)
+        command = [
+            "scp",
+            "-q",
+            f"{self.host.get()}:{row['review']}",
+            str(partial),
+        ]
+        self.log("$ " + shlex.join(command))
+        completed = subprocess.run(
+            command, capture_output=True, text=True, check=False, timeout=120
+        )
+        if completed.stderr.strip():
+            self.log("stderr:\n" + completed.stderr.strip())
+        if completed.returncode or not partial.is_file():
+            partial.unlink(missing_ok=True)
+            raise RuntimeError("PDF download failed")
+        if sha256_path(partial) != row["review_sha256"]:
+            partial.unlink()
+            raise RuntimeError("downloaded PDF hash does not match Firebird")
+        partial.replace(cached)
+        return cached
+
+    def _prefetch(self, rows: list[dict[str, Any]]) -> None:
+        candidates = [
+            row
+            for row in rows
+            if row["artifacts_valid"]
+            and row["state"]
+            in {
+                "READY_FOR_QC",
+                "APPROVED_AWAITING_INCORPORATION",
+                "INCORPORATED_IN_TEST_COPY",
+            }
+            and self._cache_state(row) != "Cached"
+        ][:PREFETCH_LIMIT]
+        if not candidates:
+            return
+        self.prefetch_generation += 1
+        generation = self.prefetch_generation
+
+        def prefetch() -> None:
+            for row in candidates:
+                if generation != self.prefetch_generation:
+                    return
+                try:
+                    self._download_review(row)
+                except Exception as error:
+                    self.log(
+                        f"PDF prefetch failed for {row['target']}: {error}"
+                    )
+                else:
+                    self.log(f"Cached review PDF for {row['target']}")
+                    self.root.after(
+                        0, lambda target=row["target"]: self._mark_cached(target)
+                    )
+
+        threading.Thread(target=prefetch, daemon=True).start()
+
+    def _mark_cached(self, target: str) -> None:
+        for item, row in self.rows.items():
+            if row["target"] == target and self.tree.exists(item):
+                values = list(self.tree.item(item, "values"))
+                values[4] = "Cached"
+                self.tree.item(item, values=values)
+                return
 
     def open_review(self) -> None:
         row = self._selected()
         if not row:
             return
-        remote_path = row["review"]
-        local = Path(tempfile.gettempdir()) / f"idtracker-review-{row['event_id']}.pdf"
-
         def download() -> Path:
-            command = [
-                "scp",
-                "-q",
-                f"{self.host.get()}:{remote_path}",
-                str(local),
-            ]
-            self.log("$ " + shlex.join(command))
-            completed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=120)
-            if completed.stderr.strip():
-                self.log("stderr:\n" + completed.stderr.strip())
-            if completed.returncode or not local.is_file():
-                raise RuntimeError("PDF download failed")
-            return local
+            return self._download_review(row)
 
         def opened(path: Path) -> None:
             subprocess.run(["open", str(path)], check=False)
@@ -376,8 +504,12 @@ class WorkflowGUI:
         self._background(
             f"Recording {decision}",
             lambda: self._remote(arguments),
-            lambda _result: self.refresh(),
+            lambda _result: self._advance_after_decision(row["target"]),
         )
+
+    def _advance_after_decision(self, target: str) -> None:
+        self.pending_advance_from = target
+        self.refresh()
 
     def retry(self) -> None:
         row = self._selected()

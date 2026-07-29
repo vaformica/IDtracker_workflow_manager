@@ -94,6 +94,7 @@ def target_statuses(config: dict[str, Any]) -> list[dict[str, Any]]:
                     "event_id": event["event_id"],
                     "artifacts_valid": artifacts_valid,
                     "review": str(review),
+                    "review_sha256": target["review_sha256"],
                     "next": {
                         "READY_FOR_QC": "REVIEW_AND_DECIDE",
                         "APPROVED_AWAITING_INCORPORATION": "PREVIEW_INCORPORATION",
