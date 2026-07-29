@@ -117,3 +117,66 @@ Status: successful isolated real-target run on 2026-07-29.
 Conclusion: R1 succeeded. Snakemake has now demonstrated real SLURM dependency
 execution and no-op resumption for one copied target. The review PDF still
 requires human inspection; no QC approval or final-data incorporation occurred.
+
+## Reset Stage R2: Human QC and Recovery
+
+Goal: make the successful vertical slice reviewable and recoverable without
+reintroducing a large custom orchestration system.
+
+Deliverables:
+
+- a small Firebird-side SQLite QC ledger and JSON CLI;
+- hash-verified import of completed post-processing receipts;
+- a concise queue with one current status and next action per target;
+- explicit `APPROVED` or `REJECTED` human decisions;
+- authenticated reviewer, timestamp, reason, and exact reviewed artifact hashes;
+- append-only failure and retry history;
+- retries that name the failed stage without erasing earlier attempts;
+- no production-data incorporation.
+
+Success criteria:
+
+1. Changed or missing review artifacts cannot be imported.
+2. Importing the same receipt twice is idempotent.
+3. Rejection requires an explanation.
+4. Retry is possible only after a recorded rejection or failure.
+5. Approval stops at `AWAIT_R3_INCORPORATION`.
+6. Every event retains the exact CSV and PDF hashes under review.
+
+### R2 Result
+
+Status: implemented and exercised against the isolated R1 receipt on
+2026-07-29.
+
+- The R1 CSV and PDF hashes were revalidated during import on Firebird.
+- Importing the identical receipt twice created one target and one event.
+- The queue reported `READY_FOR_QC` with next action `REVIEW_PDF`.
+- The importing operator was derived as authenticated SSH user
+  `vformic1-swat`.
+- No approval or rejection was recorded during implementation.
+- A corrected artifact set is accepted only after an explicit retry request;
+  its new import begins a new review cycle while retaining earlier event hashes.
+
+## Reset Stage R3: Controlled Scientific-Data Incorporation
+
+R3 is planned for reference only and is not part of R2 implementation.
+
+Goal: incorporate only explicitly approved records into the authoritative
+scientific dataset through a separate, auditable action.
+
+Planned safeguards:
+
+- accept only the latest `APPROVED` decision for the exact artifact hashes;
+- validate the processor output schema and expected animal/target identity;
+- construct and display a deterministic incorporation preview;
+- require a second explicit confirmation separate from QC approval;
+- lock and update the authoritative dataset only on Firebird;
+- write an immutable receipt containing input, prior-dataset, and
+  resulting-dataset hashes;
+- make identical reapplication idempotent;
+- refuse conflicting target versions rather than overwrite them;
+- support a new approval cycle after corrected TOMLs or reruns;
+- leave rejected, failed, and superseded attempts in history.
+
+R3 success requires a copied-data test first. No production dataset may be
+changed until that test and its reconciliation report are reviewed.
