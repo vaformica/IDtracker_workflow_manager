@@ -307,10 +307,20 @@ class RemoteIntakeApp:
         self.pipeline_summary = tk.StringVar(value="Nothing is saved until you choose Save setup.")
         ttk.Label(review_content, textvariable=self.pipeline_summary, wraplength=700).pack(anchor="w", padx=8)
         footer = ttk.Frame(review_content); footer.pack(fill="x", padx=8, pady=8)
-        ttk.Button(footer, text="Save setup", command=lambda: self._save_pipeline_setup(False)).pack(side="left")
-        ttk.Button(footer, text="Save and next video", command=lambda: self._save_pipeline_setup(True)).pack(side="left", padx=6)
+        save_button = ttk.Button(
+            footer, text="Save setup", command=lambda: self._save_pipeline_setup(False)
+        )
+        save_button.pack(side="left")
+        save_next_button = ttk.Button(
+            footer,
+            text="Save and next video",
+            command=lambda: self._save_pipeline_setup(True),
+        )
+        save_next_button.pack(side="left", padx=6)
+        self.pipeline_save_buttons = (save_button, save_next_button)
         self.pipeline_review: dict[str, Any] | None = None
         self.pipeline_loading_video_path: str | None = None
+        self.pipeline_saving = False
         self.pipeline_cell_variables: dict[str, tk.BooleanVar] = {}
         self.pipeline_toml_variables: list[tuple[tk.BooleanVar, dict[str, Any]]] = []
 
@@ -430,13 +440,82 @@ class RemoteIntakeApp:
         self.pipeline_summary.set(f"{len(selected)} cells selected · {len(matched)} TOML matches approved in this draft · {len(selected - matched)} still need a TOML. Save records only these explicit choices.")
 
     def _save_pipeline_setup(self, next_video: bool) -> None:
-        if self.pipeline_review is None: return
+        if self.pipeline_review is None or self.pipeline_saving:
+            return
         cells = [label for label, variable in self.pipeline_cell_variables.items() if variable.get()]
         attachments = [{"cell_label": toml["suggested_cell_label"], "toml_path": toml["toml_path"]} for variable, toml in self.pipeline_toml_variables if variable.get()]
-        result = self._run("Saving reviewed setup…", lambda: self._require_service().approve_video_setup(video_path=self.pipeline_review["video_path"], video_type=self.pipeline_type.get(), cell_labels=cells, toml_attachments=attachments))
-        if result is not None:
-            self._refresh_pipeline()
-            if next_video and self.pipeline_tree.get_children(): self.pipeline_tree.selection_set(self.pipeline_tree.get_children()[0]); self._open_pipeline_item()
+        video_path = self.pipeline_review["video_path"]
+        video_type = self.pipeline_type.get()
+        self.pipeline_saving = True
+        for button in self.pipeline_save_buttons:
+            button.configure(state="disabled")
+        self.status.set("Saving reviewed setup on Firebird…")
+        self.pipeline_summary.set("Saving on Firebird. You can keep using the window; this setup cannot be saved twice.")
+        threading.Thread(
+            target=self._save_pipeline_setup_on_firebird,
+            args=(video_path, video_type, cells, attachments, next_video),
+            daemon=True,
+        ).start()
+
+    def _save_pipeline_setup_on_firebird(
+        self,
+        video_path: str,
+        video_type: str,
+        cells: list[str],
+        attachments: list[dict[str, str]],
+        next_video: bool,
+    ) -> None:
+        try:
+            service = self._require_service()
+            service.approve_video_setup(
+                video_path=video_path,
+                video_type=video_type,
+                cell_labels=cells,
+                toml_attachments=attachments,
+            )
+            items = service.pipeline_queue()
+        except Exception as error:
+            message = str(error)
+            self.root.after(
+                0,
+                lambda: self._finish_pipeline_save_error(message),
+            )
+            return
+        self.root.after(
+            0,
+            lambda: self._finish_pipeline_save(
+                video_path, items, next_video
+            ),
+        )
+
+    def _finish_pipeline_save_error(self, message: str) -> None:
+        self.pipeline_saving = False
+        for button in self.pipeline_save_buttons:
+            button.configure(state="normal")
+        self.status.set(f"Error saving setup: {message}")
+        messagebox.showerror("IDtracker Workflow Manager", message)
+        self._update_pipeline_summary()
+
+    def _finish_pipeline_save(
+        self, saved_video_path: str, items: list[dict[str, Any]], next_video: bool
+    ) -> None:
+        self.pipeline_saving = False
+        for button in self.pipeline_save_buttons:
+            button.configure(state="normal")
+        self.pipeline_items = items
+        self._render_pipeline_rows()
+        self.pipeline_status.set(
+            f"Setup saved. {len(items)} video(s) remain in the central queue."
+        )
+        self.status.set("Setup saved on Firebird.")
+        if not next_video:
+            return
+        for item in self.pipeline_tree.get_children():
+            if self.pipeline_rows[item]["video_path"] != saved_video_path:
+                self.pipeline_tree.selection_set(item)
+                self._open_pipeline_item()
+                return
+        self.pipeline_title.set("Setup saved. No other video is currently in the queue.")
 
     def _open_fullscreen_still(self) -> None:
         image = self.pipeline_full_image or self.preview_image
