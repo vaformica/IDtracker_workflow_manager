@@ -84,10 +84,36 @@ not yet earned replacement of Prefect or the SQLite scientific ledger.
 
 ## Reset Stage R1: One Copied Real Target
 
-Do not implement without a separate user request.
-
 Use one copied test video, one copied real TOML, and the isolated Firebird test
 area to replace the simulated IDtracker and post-processing rules with narrow
 adapters. Preserve the existing SQLite IDs and human approval records, but do
 not use the current Prefect run manager. Success requires one real test target
 to reach a reviewable post-processing artifact with no production writes.
+
+### R1 Result
+
+Status: successful isolated real-target run on 2026-07-29.
+
+- Firebird used Snakemake 9.23.1 with the SLURM executor plugin in an isolated
+  virtual environment under the test root.
+- IDtracker.ai 6.0.10 ran copied fight target A1 as SLURM job `857250`, using
+  the copied video path and an explicitly isolated output directory.
+- IDtracker completed 8,976 tracked frames in 18 episodes, produced H5, NPY,
+  and CSV trajectories, and reported an estimated accuracy of 100%. This is
+  diagnostic output, not human scientific approval.
+- IDtracker returned code 1 after writing a validated complete session. The R1
+  adapter preserved that return code and accepted the session only after
+  finding exactly one `session.json` and one recognized trajectory.
+- Snakemake then submitted post-processing job `857262`, using the isolated
+  copy of the authoritative prototype and explicit analysis start frame 24.
+- The processor produced a 10,430-byte CSV with two fight-animal rows and a
+  668,140-byte review PDF. The receipt records `qc_status=UNREVIEWED` and
+  `production_data_incorporated=false`.
+- SHA-256 comparison confirmed that copied video and TOML inputs matched their
+  production sources after the run. All workflow outputs remained beneath the
+  isolated test root.
+- An immediate second Snakemake invocation reported `Nothing to be done`.
+
+Conclusion: R1 succeeded. Snakemake has now demonstrated real SLURM dependency
+execution and no-op resumption for one copied target. The review PDF still
+requires human inspection; no QC approval or final-data incorporation occurred.

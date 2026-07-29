@@ -1,0 +1,109 @@
+from pathlib import Path
+
+
+R1_ROOT = Path(workflow.basedir)
+VALIDATE_SCRIPT = R1_ROOT / "validate_inputs.py"
+IDTRACKER_SCRIPT = R1_ROOT / "run_idtracker.py"
+POSTPROCESS_SCRIPT = R1_ROOT / "run_postprocess.py"
+VIDEO = Path(config["video"])
+TOML = Path(config["toml"])
+WORK = Path(config["work_directory"])
+TARGET = config["target"]
+ALLOWED_TEST_ROOT = config["allowed_test_root"]
+IDTRACKER_EXECUTABLE = config["idtracker_executable"]
+PROCESSOR_PYTHON = config["processor_python"]
+PROCESSOR = config["processor"]
+CELL_LABEL = config["cell_label"]
+ANALYSIS_TYPE = config["analysis_type"]
+ANALYSIS_START_FRAME = config["analysis_start_frame"]
+ANALYSIS_TIMESPAN_FRAMES = config["analysis_timespan_frames"]
+IDTRACKER_RECEIPT = WORK / "idtracker" / "complete.json"
+SESSION_OUTPUT = WORK / "idtracker" / "sessions"
+POSTPROCESS_RECEIPT = WORK / "postprocessing" / "complete.json"
+RESULTS = WORK / "postprocessing" / "results.csv"
+REVIEW = WORK / "postprocessing" / "review.pdf"
+
+
+localrules: all, validate_isolated_inputs
+
+
+rule all:
+    input:
+        POSTPROCESS_RECEIPT,
+        RESULTS,
+        REVIEW,
+
+
+rule validate_isolated_inputs:
+    input:
+        video=VIDEO,
+        toml=TOML,
+    output:
+        WORK / "validated" / "inputs.json"
+    shell:
+        """
+        python3 {VALIDATE_SCRIPT:q} \
+          --allowed-root {ALLOWED_TEST_ROOT:q} \
+          --video {input.video:q} \
+          --toml {input.toml:q} \
+          --output {output:q}
+        """
+
+
+rule run_real_idtracker:
+    input:
+        validation=WORK / "validated" / "inputs.json",
+        video=VIDEO,
+        toml=TOML,
+    output:
+        IDTRACKER_RECEIPT
+    threads: 4
+    resources:
+        mem_mb=32000,
+        runtime=240,
+        slurm_partition="gpu",
+        slurm_account="swat",
+        gpu=1,
+    shell:
+        """
+        python3 {IDTRACKER_SCRIPT:q} \
+          --allowed-root {ALLOWED_TEST_ROOT:q} \
+          --idtracker {IDTRACKER_EXECUTABLE:q} \
+          --target {TARGET:q} \
+          --video {input.video:q} \
+          --toml {input.toml:q} \
+          --session-output {SESSION_OUTPUT:q} \
+          --receipt {output:q}
+        """
+
+
+rule run_real_postprocessing:
+    input:
+        IDTRACKER_RECEIPT
+    output:
+        receipt=POSTPROCESS_RECEIPT,
+        results=RESULTS,
+        review=REVIEW,
+    threads: 1
+    resources:
+        mem_mb=4000,
+        runtime=120,
+        slurm_partition="unowned",
+        slurm_account="swat",
+    shell:
+        """
+        python3 {POSTPROCESS_SCRIPT:q} \
+          --allowed-root {ALLOWED_TEST_ROOT:q} \
+          --processor-python {PROCESSOR_PYTHON:q} \
+          --processor {PROCESSOR:q} \
+          --idtracker-receipt {input:q} \
+          --target {TARGET:q} \
+          --video {VIDEO:q} \
+          --cell-label {CELL_LABEL:q} \
+          --analysis-type {ANALYSIS_TYPE:q} \
+          --analysis-start-frame {ANALYSIS_START_FRAME} \
+          --analysis-timespan-frames {ANALYSIS_TIMESPAN_FRAMES} \
+          --results {output.results:q} \
+          --review {output.review:q} \
+          --receipt {output.receipt:q}
+        """

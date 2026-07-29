@@ -1,0 +1,14 @@
+{
+  "allowed_test_root": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing",
+  "video": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/2026_Videos_sample/Camera_1_40169154_20260701_1332_FIGHT_ACT1.mp4",
+  "toml": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/legacy_examples/tomls/FIGHT/Camera_1_40169154_20260701_1332_FIGHT_ACT1_A1.toml",
+  "target": "R1_Camera_1_40169154_20260701_1332_FIGHT_ACT1_A1",
+  "cell_label": "A1",
+  "analysis_type": "fight",
+  "analysis_start_frame": 24,
+  "analysis_timespan_frames": 7200,
+  "work_directory": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r1/work",
+  "idtracker_executable": "/data/labs/vformic1-swat-lab/software/idtrackerai/bin/idtrackerai",
+  "processor_python": "/data/labs/vformic1-swat-lab/software/idtrackerai/bin/python",
+  "processor": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/postprocessing_prototype/processor.py"
+}
