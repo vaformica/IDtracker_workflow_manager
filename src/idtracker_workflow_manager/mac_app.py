@@ -44,6 +44,7 @@ class RemoteIntakeApp:
         self.browser_rows: dict[str, dict[str, Any]] = {}
         self.intake_rows: dict[str, dict[str, Any]] = {}
         self.preview_image: tk.PhotoImage | None = None
+        self.pipeline_full_image: tk.PhotoImage | None = None
         self.current_preview_video_id: str | None = None
         self.current_preview: StillPreview | None = None
         self.toml_sources: dict[str, dict[str, Any]] = {}
@@ -341,6 +342,7 @@ class RemoteIntakeApp:
         # still being read from Firebird.
         self.pipeline_review = None
         self.pipeline_loading_video_path = row["video_path"]
+        self.pipeline_full_image = None
         self.pipeline_cell_variables = {}
         self.pipeline_toml_variables = []
         for frame in (self.pipeline_cells_frame, self.pipeline_tomls_frame):
@@ -388,6 +390,7 @@ class RemoteIntakeApp:
             if self.pipeline_loading_video_path != video_path:
                 return
             image = tk.PhotoImage(file=str(preview.local_cache_path))
+            self.pipeline_full_image = image
             factor = max(1, (image.width() + 799) // 800, (image.height() + 459) // 460)
             self.preview_image = image.subsample(factor, factor) if factor > 1 else image
             self.pipeline_image.configure(image=self.preview_image, text="")
@@ -436,9 +439,15 @@ class RemoteIntakeApp:
             if next_video and self.pipeline_tree.get_children(): self.pipeline_tree.selection_set(self.pipeline_tree.get_children()[0]); self._open_pipeline_item()
 
     def _open_fullscreen_still(self) -> None:
-        if self.preview_image is None: return
+        image = self.pipeline_full_image or self.preview_image
+        if image is None:
+            return
         dialog = tk.Toplevel(self.root); dialog.title("Verified still — click to close"); dialog.attributes("-fullscreen", True)
-        label = ttk.Label(dialog, image=self.preview_image); label.pack(fill="both", expand=True); label.bind("<Button-1>", lambda _: dialog.destroy()); dialog.bind("<Escape>", lambda _: dialog.destroy())
+        label = ttk.Label(dialog, image=image)
+        label.image = image
+        label.pack(fill="both", expand=True)
+        label.bind("<Button-1>", lambda _: dialog.destroy())
+        dialog.bind("<Escape>", lambda _: dialog.destroy())
 
     def _session_list(self, parent: ttk.Frame, headings: tuple[str, ...]) -> ttk.Treeview:
         """Create one visible, scrollable Finder-style column."""
