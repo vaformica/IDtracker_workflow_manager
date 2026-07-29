@@ -111,6 +111,8 @@ class FakeTransport:
                 "directories": [],
                 "videos": [{"video_filename": "fight.mp4", "workflow_status": "Needs review"}],
             }
+        if action == "pipeline_queue":
+            return {"items": [{"video_filename": "fight.mp4", "state": "Needs cell review"}]}
         if action == "review_video_setup":
             return {
                 "video_path": parameters["video_path"],
@@ -304,6 +306,11 @@ class MacClientTest(unittest.TestCase):
             [call[0] for call in self.transport.calls],
             ["list_session_browser", "review_video_setup", "approve_video_setup"],
         )
+
+    def test_pipeline_queue_uses_one_central_request(self) -> None:
+        items = self._service().pipeline_queue()
+        self.assertEqual(items[0]["state"], "Needs cell review")
+        self.assertEqual(self.transport.calls, [("pipeline_queue", {})])
 
     def test_batch_registration_retains_confirmed_partial_results(self) -> None:
         self.transport.fail_path = "/firebird/videos/second.mp4"

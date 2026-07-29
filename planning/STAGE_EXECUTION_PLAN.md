@@ -526,6 +526,10 @@ Goal: build the actual everyday interface around one central incoming video
 location and one central TOML location. It must show where every video × cell
 is in the pipeline and make the next human action obvious.
 
+Implementation status: completed. The central-drop queue and two-pane review
+workspace replace the normal four-column screen. IDtracker execution and later
+failure states remain deferred to Stage 12.
+
 Deliverables:
 
 - A read-only, recursive inventory of administrator-approved central video and
@@ -715,8 +719,8 @@ Requirements:
 
 Use a new chat for implementation once ready.
 
-Stages 0 through 10 are complete. The earlier normal GUI is superseded; Stage
-11 is the current implementation unit.
+Stages 0 through 11 are complete. The earlier normal GUI is superseded; Stage
+12 is the current implementation unit.
 Point Codex to:
 
 ```text

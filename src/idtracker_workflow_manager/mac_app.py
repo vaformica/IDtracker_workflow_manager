@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Any
@@ -110,6 +111,7 @@ class RemoteIntakeApp:
     def _build_notebook(self) -> None:
         self.notebook = ttk.Notebook(self.root)
         self.notebook.pack(fill="both", expand=True, padx=10, pady=(0, 8))
+        self.pipeline_tab = ttk.Frame(self.notebook)
         self.session_browser_tab = ttk.Frame(self.notebook)
         self.browser_tab = ttk.Frame(self.notebook)
         self.workspace_tab = ttk.Frame(self.notebook)
@@ -119,7 +121,8 @@ class RemoteIntakeApp:
         self.targets_tab = ttk.Frame(self.notebook)
         self.toml_tab = ttk.Frame(self.notebook)
         self.legacy_tab = ttk.Frame(self.notebook)
-        self.notebook.add(self.session_browser_tab, text="Browse Firebird")
+        self.notebook.add(self.pipeline_tab, text="Needs attention")
+        self._build_pipeline_workspace()
         self._build_session_browser()
         self._build_workspace()
         self._build_browser()
@@ -235,6 +238,146 @@ class RemoteIntakeApp:
         for item, values in state["rows"]:
             if tree.exists(item) and table_row_matches_query(values, query):
                 tree.move(item, "", "end")
+
+    def _build_pipeline_workspace(self) -> None:
+        header = ttk.Frame(self.pipeline_tab)
+        header.pack(fill="x", padx=8, pady=8)
+        ttk.Label(header, text="Needs attention", font=("TkDefaultFont", 13, "bold")).pack(side="left")
+        ttk.Button(header, text="Refresh queue", command=self._refresh_pipeline).pack(side="left", padx=8)
+        ttk.Button(header, text="Advanced/Admin…", command=self._show_advanced_tabs).pack(side="right")
+        self.pipeline_query = tk.StringVar()
+        ttk.Entry(header, textvariable=self.pipeline_query, width=28).pack(side="right", padx=(4, 12))
+        ttk.Label(header, text="Search:").pack(side="right")
+        self.pipeline_query.trace_add("write", lambda *_: self._render_pipeline_rows())
+        self.pipeline_status = tk.StringVar(value="Connect to load central Firebird drop locations.")
+        ttk.Label(self.pipeline_tab, textvariable=self.pipeline_status, wraplength=1150).pack(anchor="w", padx=8)
+        body = ttk.PanedWindow(self.pipeline_tab, orient="horizontal")
+        body.pack(fill="both", expand=True, padx=8, pady=8)
+        queue_panel = ttk.LabelFrame(body, text="Videos needing work")
+        review_panel = ttk.LabelFrame(body, text="Selected video")
+        body.add(queue_panel, weight=2)
+        body.add(review_panel, weight=3)
+        self.pipeline_tree = self._session_list(queue_panel, ("session", "video", "status", "next"))
+        self.pipeline_tree.bind("<<TreeviewSelect>>", lambda _: self._open_pipeline_item())
+        self.pipeline_rows: dict[str, dict[str, Any]] = {}
+        self.pipeline_items: list[dict[str, Any]] = []
+        self.pipeline_title = tk.StringVar(value="Select one video from the queue.")
+        ttk.Label(review_panel, textvariable=self.pipeline_title, wraplength=700, font=("TkDefaultFont", 12, "bold")).pack(anchor="w", padx=8, pady=6)
+        self.pipeline_image = ttk.Label(review_panel, text="Still will load without blocking the window.")
+        self.pipeline_image.pack(fill="both", expand=True, padx=8, pady=4)
+        ttk.Button(review_panel, text="Open still full screen", command=self._open_fullscreen_still).pack(anchor="w", padx=8)
+        type_row = ttk.Frame(review_panel); type_row.pack(fill="x", padx=8, pady=4)
+        ttk.Label(type_row, text="Video type:").pack(side="left")
+        self.pipeline_type = tk.StringVar(value="fight")
+        picker = ttk.Combobox(type_row, textvariable=self.pipeline_type, values=("ba", "fight"), state="readonly", width=10)
+        picker.pack(side="left", padx=6); picker.bind("<<ComboboxSelected>>", lambda _: self._render_pipeline_review())
+        controls = ttk.Frame(review_panel); controls.pack(fill="x", padx=8)
+        ttk.Button(controls, text="Check all", command=lambda: self._set_pipeline_cells(True)).pack(side="left")
+        ttk.Button(controls, text="Uncheck all", command=lambda: self._set_pipeline_cells(False)).pack(side="left", padx=6)
+        self.pipeline_cells_frame = ttk.LabelFrame(review_panel, text="Occupied cells")
+        self.pipeline_cells_frame.pack(fill="x", padx=8, pady=5)
+        self.pipeline_tomls_frame = ttk.LabelFrame(review_panel, text="TOMLs found for this video")
+        self.pipeline_tomls_frame.pack(fill="both", expand=True, padx=8, pady=5)
+        self.pipeline_summary = tk.StringVar(value="Nothing is saved until you choose Save setup.")
+        ttk.Label(review_panel, textvariable=self.pipeline_summary, wraplength=700).pack(anchor="w", padx=8)
+        footer = ttk.Frame(review_panel); footer.pack(fill="x", padx=8, pady=8)
+        ttk.Button(footer, text="Save setup", command=lambda: self._save_pipeline_setup(False)).pack(side="left")
+        ttk.Button(footer, text="Save and next video", command=lambda: self._save_pipeline_setup(True)).pack(side="left", padx=6)
+        self.pipeline_review: dict[str, Any] | None = None
+        self.pipeline_cell_variables: dict[str, tk.BooleanVar] = {}
+        self.pipeline_toml_variables: list[tuple[tk.BooleanVar, dict[str, Any]]] = []
+
+    def _refresh_pipeline(self) -> None:
+        items = self._run("Reading central Firebird drop locations…", lambda: self._require_service().pipeline_queue())
+        if items is not None:
+            self.pipeline_items = items
+            self._render_pipeline_rows()
+            self.pipeline_status.set(f"{len(items)} video(s) found. Select a row to review its next action.")
+
+    def _render_pipeline_rows(self) -> None:
+        if not hasattr(self, "pipeline_tree"):
+            return
+        query = self.pipeline_query.get().casefold().strip()
+        self.pipeline_rows.clear()
+        for item in self.pipeline_tree.get_children(): self.pipeline_tree.delete(item)
+        for row in self.pipeline_items:
+            values = (row["session"], row["video_filename"], row["state"], row["next_action"])
+            if query and not table_row_matches_query(values, query): continue
+            item = self.pipeline_tree.insert("", "end", values=values)
+            self.pipeline_rows[item] = row
+
+    def _open_pipeline_item(self) -> None:
+        selection = self.pipeline_tree.selection()
+        if len(selection) != 1: return
+        row = self.pipeline_rows[selection[0]]
+        review = self._run("Loading TOML suggestions…", lambda: self._require_service().review_video_setup(row["video_path"]))
+        if review is None: return
+        self.pipeline_review = review
+        self.pipeline_type.set(review["video_type"] if review["video_type"] in {"ba", "fight"} else "fight")
+        self.pipeline_title.set(f"{review['video_filename']} — {row['state']}. Next: {row['next_action']}")
+        self._render_pipeline_review()
+        self.pipeline_image.configure(image="", text="Preparing verified still on Firebird…")
+        threading.Thread(target=self._load_pipeline_still, args=(row["video_path"],), daemon=True).start()
+
+    def _load_pipeline_still(self, video_path: str) -> None:
+        try:
+            preview = self._require_service().prepare_review_still(video_path)
+        except Exception as error:
+            self.root.after(0, lambda: self.pipeline_image.configure(text=f"Still unavailable: {error}"))
+            return
+        def show() -> None:
+            image = tk.PhotoImage(file=str(preview.local_cache_path))
+            factor = max(1, (image.width() + 799) // 800, (image.height() + 459) // 460)
+            self.preview_image = image.subsample(factor, factor) if factor > 1 else image
+            self.pipeline_image.configure(image=self.preview_image, text="")
+        self.root.after(0, show)
+
+    def _render_pipeline_review(self) -> None:
+        if self.pipeline_review is None: return
+        for frame in (self.pipeline_cells_frame, self.pipeline_tomls_frame):
+            for child in frame.winfo_children(): child.destroy()
+        selected = {row["cell_label"] for row in self.pipeline_review["cells"] if row["selected"]}
+        self.pipeline_cell_variables = {}
+        labels = layout_position_labels(self.pipeline_type.get())
+        for index, label in enumerate(labels):
+            variable = tk.BooleanVar(value=label in selected)
+            variable.trace_add("write", lambda *_: self._update_pipeline_summary())
+            self.pipeline_cell_variables[label] = variable
+            row, column = divmod(index, 5)
+            ttk.Checkbutton(self.pipeline_cells_frame, text=label, variable=variable).grid(row=row, column=column, sticky="w", padx=12, pady=3)
+        self.pipeline_toml_variables = []
+        for toml in self.pipeline_review["tomls"]:
+            if toml["status"] == "Suggested":
+                variable = tk.BooleanVar(value=False)
+                variable.trace_add("write", lambda *_: self._update_pipeline_summary())
+                ttk.Checkbutton(self.pipeline_tomls_frame, text=f"{toml['suggested_cell_label']}: {toml['toml_filename']} — suggested", variable=variable, wraplength=650).pack(anchor="w", padx=6, pady=2)
+                self.pipeline_toml_variables.append((variable, toml))
+            else:
+                ttk.Label(self.pipeline_tomls_frame, text=f"{toml['toml_filename']} — {toml['status']}", wraplength=650).pack(anchor="w", padx=6, pady=2)
+        if not self.pipeline_review["tomls"]: ttk.Label(self.pipeline_tomls_frame, text="No TOMLs referencing this video were found.").pack(anchor="w", padx=6, pady=5)
+        self._update_pipeline_summary()
+
+    def _set_pipeline_cells(self, value: bool) -> None:
+        for variable in self.pipeline_cell_variables.values(): variable.set(value)
+
+    def _update_pipeline_summary(self) -> None:
+        selected = {label for label, variable in self.pipeline_cell_variables.items() if variable.get()}
+        matched = {toml["suggested_cell_label"] for variable, toml in self.pipeline_toml_variables if variable.get()}
+        self.pipeline_summary.set(f"{len(selected)} cells selected · {len(matched)} TOML matches approved in this draft · {len(selected - matched)} still need a TOML. Save records only these explicit choices.")
+
+    def _save_pipeline_setup(self, next_video: bool) -> None:
+        if self.pipeline_review is None: return
+        cells = [label for label, variable in self.pipeline_cell_variables.items() if variable.get()]
+        attachments = [{"cell_label": toml["suggested_cell_label"], "toml_path": toml["toml_path"]} for variable, toml in self.pipeline_toml_variables if variable.get()]
+        result = self._run("Saving reviewed setup…", lambda: self._require_service().approve_video_setup(video_path=self.pipeline_review["video_path"], video_type=self.pipeline_type.get(), cell_labels=cells, toml_attachments=attachments))
+        if result is not None:
+            self._refresh_pipeline()
+            if next_video and self.pipeline_tree.get_children(): self.pipeline_tree.selection_set(self.pipeline_tree.get_children()[0]); self._open_pipeline_item()
+
+    def _open_fullscreen_still(self) -> None:
+        if self.preview_image is None: return
+        dialog = tk.Toplevel(self.root); dialog.title("Verified still — click to close"); dialog.attributes("-fullscreen", True)
+        label = ttk.Label(dialog, image=self.preview_image); label.pack(fill="both", expand=True); label.bind("<Button-1>", lambda _: dialog.destroy()); dialog.bind("<Escape>", lambda _: dialog.destroy())
 
     def _session_list(self, parent: ttk.Frame, headings: tuple[str, ...]) -> ttk.Treeview:
         """Create one visible, scrollable Finder-style column."""

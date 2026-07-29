@@ -161,6 +161,18 @@ class RemoteBackendTest(unittest.TestCase):
             "Ready to run",
         )
 
+    def test_pipeline_queue_inventories_central_drop_without_writing(self) -> None:
+        nested = self.video_root / "central" / "nightly"
+        nested.mkdir(parents=True)
+        video = nested / "Camera_1_20260701_1332_FIGHT_ACT1.mp4"
+        video.touch()
+        response = self._request("pipeline_queue", {})
+        self.assertTrue(response["ok"])
+        item = response["data"]["items"][0]
+        self.assertEqual(item["session"], "20260701")
+        self.assertEqual(item["state"], "Needs cell review")
+        self.assertFalse(self.config.database_path.exists())
+
     def test_session_finder_labels_registered_and_filename_candidates(self) -> None:
         registered_path = self.video_root / "Camera_1_20260630_1342_FIGHT_ACT1.mp4"
         discovered_path = self.video_root / "Camera_2_20260630_1500_FIGHT_ACT1.mp4"

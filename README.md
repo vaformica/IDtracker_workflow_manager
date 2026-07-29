@@ -17,12 +17,12 @@ daily workflow.
 
 Stage 10 delivered a tested Finder-style browser prototype, but operator
 testing showed that persistent folder columns crowd out the actual scientific
-work. Stage 11 is therefore the active redesign: videos and TOMLs arrive in
-central Firebird drop locations, the app recursively inventories them, and a
-cross-session **Needs attention** queue tracks every video/cell through TOML
-setup, IDtracker, Python processing, visual QC, reruns, and final data
-incorporation. The normal workspace will be two-pane—video list plus one large
-review panel—not a file browser or administrative tab set.
+work. Stage 11 implements the central-drop redesign: videos and TOMLs arrive
+in central Firebird locations, the app recursively inventories them, and a
+cross-session **Needs attention** queue shows setup work. The normal workspace
+is two-pane—video list plus one large review panel—not a file browser or
+administrative tab set. IDtracker execution, processing, QC, and data
+incorporation remain later stages.
 
 Stage 7 adds conservative existing-data inventory and identity review to the
 installable SSH-only Mac application. It recursively inventories only

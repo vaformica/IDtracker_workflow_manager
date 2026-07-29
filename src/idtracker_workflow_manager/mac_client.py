@@ -307,6 +307,12 @@ class RemoteIntakeService:
             raise SSHTransportError("invalid Finder-style browser response")
         return result
 
+    def pipeline_queue(self) -> list[dict[str, Any]]:
+        items = self.transport.request("pipeline_queue").get("items")
+        if not isinstance(items, list):
+            raise SSHTransportError("invalid pipeline queue response")
+        return items
+
     def review_video_setup(self, video_path: str) -> dict[str, Any]:
         result = self.transport.request("review_video_setup", {"video_path": video_path})
         if not isinstance(result.get("cells"), list) or not isinstance(result.get("tomls"), list):

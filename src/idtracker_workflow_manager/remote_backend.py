@@ -63,6 +63,7 @@ PROTOCOL_VERSION = 1
 BACKEND_NAME = "idtracker-workflow-firebird"
 _SAFE_FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
 _CELL_SUFFIX = re.compile(r"(?:^|[_-])(?P<cell>[A-D][1-5])(?:[_-]|$)", re.IGNORECASE)
+_DATE_TOKEN = re.compile(r"(?<!\d)(20\d{6})(?!\d)")
 
 
 class ProtocolError(ValueError):
@@ -336,6 +337,56 @@ class FirebirdBackend:
             "videos": self._browser_video_rows(directory),
         }
 
+    def pipeline_queue(self) -> dict[str, Any]:
+        """Inventory central drop roots into a human-facing work queue."""
+
+        records: dict[str, dict[str, Any]] = {}
+        target_rows: dict[str, list[dict[str, Any]]] = {}
+        current_tomls: set[str] = set()
+        if self.config.database_path.is_file():
+            with self._lock(), connect_database(self.config.database_path) as connection:
+                records = {row["video_path"]: dict(row) for row in connection.execute(
+                    "SELECT * FROM videos WHERE registration_status = 'REGISTERED'"
+                ).fetchall()}
+                for row in connection.execute(
+                    "SELECT * FROM tracking_targets WHERE target_status != 'VOIDED'"
+                ).fetchall():
+                    target_rows.setdefault(row["video_id"], []).append(dict(row))
+                current_tomls = {row["tracking_target_id"] for row in connection.execute(
+                    "SELECT tracking_target_id FROM toml_versions WHERE is_current = 1"
+                ).fetchall()}
+        items: list[dict[str, Any]] = []
+        for root in self.config.video_roots:
+            if not root.is_dir():
+                continue
+            for candidate in root.rglob("*"):
+                if candidate.name.startswith(".") or candidate.is_symlink() or not candidate.is_file():
+                    continue
+                try:
+                    video = self.config.canonical_video_path(candidate)
+                except ConfigurationError:
+                    continue
+                record = records.get(str(video))
+                targets = target_rows.get(record["video_id"], []) if record else []
+                matched = sum(target["tracking_target_id"] in current_tomls for target in targets)
+                if not targets:
+                    state, next_action = "Needs cell review", "Select occupied cells"
+                elif matched < len(targets):
+                    state, next_action = "Setup incomplete", "Review TOMLs"
+                else:
+                    state, next_action = "Ready for IDtracker", "Await Stage 12"
+                token = _DATE_TOKEN.search(video.name)
+                session = token.group(1) if token else "Unsorted date"
+                items.append({
+                    "session": session, "session_evidence": "filename date token" if token else "no date token",
+                    "video_path": str(video), "video_filename": video.name,
+                    "video_type": record["video_type"] if record else self._provisional_video_type(str(video)),
+                    "state": state, "next_action": next_action,
+                    "selected_cells": len(targets), "approved_tomls": matched,
+                })
+        items.sort(key=lambda item: (item["session"], item["video_filename"].casefold()))
+        return {"items": items}
+
     def _matching_source_tomls(self, video_path: Path) -> list[Path]:
         """Read-only TOML discovery for one selected MP4, without auto-attachment."""
 
@@ -349,10 +400,18 @@ class FirebirdBackend:
                     candidate.name.startswith(".")
                     or candidate.is_symlink()
                     or not candidate.is_file()
-                    or video_stem not in candidate.stem.casefold()
                 ):
                     continue
-                matches.append(candidate.resolve(strict=True))
+                try:
+                    contents = candidate.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                if (
+                    video_stem in candidate.stem.casefold()
+                    or str(video_path) in contents
+                    or video_path.name in contents
+                ):
+                    matches.append(candidate.resolve(strict=True))
         return sorted(set(matches), key=lambda path: str(path).casefold())
 
     def review_video_setup(self, *, video_path: str) -> dict[str, Any]:
@@ -386,6 +445,7 @@ class FirebirdBackend:
         }
         attachments = []
         for source in self._matching_source_tomls(video):
+            contents = source.read_text(encoding="utf-8", errors="replace")
             suffix = _CELL_SUFFIX.search(source.stem)
             cell_label = suffix.group("cell").upper() if suffix else None
             target = known_cells.get(cell_label or "")
@@ -394,7 +454,12 @@ class FirebirdBackend:
                 evidence = "current immutable TOML version already exists for this cell"
             elif cell_label:
                 status = "Suggested"
-                evidence = "filename shares this MP4 stem and contains this cell label"
+                if str(video) in contents:
+                    evidence = "exact Firebird video path found inside TOML; filename supplies cell label"
+                elif video.name in contents:
+                    evidence = "exact video filename found inside TOML; filename supplies cell label"
+                else:
+                    evidence = "filename shares this MP4 stem and contains this cell label"
             else:
                 status = "Unmatched"
                 evidence = "filename shares this MP4 stem but no recognized cell label was found"
@@ -1540,6 +1605,9 @@ class FirebirdBackend:
             if remote_path is not None and not isinstance(remote_path, str):
                 raise ProtocolError("remote_path must be a string or null")
             return self.list_session_browser(remote_path)
+        if action == "pipeline_queue":
+            self._require_parameters(action, parameters, allowed=frozenset())
+            return self.pipeline_queue()
         if action in {"review_video_setup", "generate_review_still"}:
             self._require_parameters(
                 action, parameters, allowed=frozenset({"video_path"}),
