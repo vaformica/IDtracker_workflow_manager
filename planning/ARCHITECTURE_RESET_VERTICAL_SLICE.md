@@ -180,3 +180,31 @@ Planned safeguards:
 
 R3 success requires a copied-data test first. No production dataset may be
 changed until that test and its reconciliation report are reviewed.
+
+### R3 Implementation Boundary
+
+R3 is implemented only for an isolated copied CSV dataset. It adds
+`tracking_target_id` explicitly from the approved ledger rather than inferring
+scientific identity from filenames. Preview and confirmation are separate
+commands; confirmation requires the preview-file hash as a token. The copied
+dataset is hash-checked, exclusively locked, and atomically replaced, and the
+receipt records the prior and resulting dataset hashes. Production paths and
+production-data claims are refused.
+
+### R3 Result
+
+Status: successful isolated copied-data run on 2026-07-29.
+
+- The approved R1 result and review hashes matched QC approval event 2.
+- Preview proposed adding two animal rows to an empty schema-matched copy.
+- The copied dataset remained unchanged until the separate confirmation.
+- Confirmation recorded authenticated SSH user `vformic1-swat`, the approval
+  event, confirmation token, and before/after dataset hashes.
+- A second identical confirmation returned the original receipt and added no
+  rows.
+- The resulting copied dataset hash exactly matched the preview hash.
+- The receipt explicitly records `production_data=false`.
+
+Conclusion: R3 demonstrated the approval-to-incorporation boundary on copied
+data. Connecting it to an authoritative scientific dataset remains a separate
+future production-adoption decision.
