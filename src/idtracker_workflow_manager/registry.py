@@ -196,10 +196,20 @@ def generate_tracking_target_id(
     return f"target_{uuid.uuid5(_ID_NAMESPACE, identity).hex}"
 
 
+class _ClosingConnection(sqlite3.Connection):
+    """Commit or roll back a context-managed connection, then close it."""
+
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> bool:
+        try:
+            return super().__exit__(exc_type, exc, traceback)
+        finally:
+            self.close()
+
+
 def connect_database(database_path: str | Path) -> sqlite3.Connection:
     """Open a registry database with foreign keys and named rows enabled."""
 
-    connection = sqlite3.connect(database_path)
+    connection = sqlite3.connect(database_path, factory=_ClosingConnection)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     return connection

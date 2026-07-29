@@ -1,0 +1,9 @@
+{
+  "allowed_root": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing",
+  "incorporation_receipts": {
+    "R1_Camera_1_40169154_20260701_1332_FIGHT_ACT1_A1": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r3/work/R1_preview/incorporation_receipt.json"
+  },
+  "qc_database": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r2/work/qc.sqlite",
+  "r2_cli": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r2/source/qc_ledger.py",
+  "r3_cli": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r3/source/incorporate.py"
+}

@@ -208,3 +208,48 @@ Status: successful isolated copied-data run on 2026-07-29.
 Conclusion: R3 demonstrated the approval-to-incorporation boundary on copied
 data. Connecting it to an authoritative scientific dataset remains a separate
 future production-adoption decision.
+
+## Reset Stage R4: Production-Readiness Trial
+
+Goal: stabilize the vertical slice before presenting it through a GUI.
+
+Deliverables:
+
+- close every context-managed registry connection under Python 3.13;
+- provide one operator CLI for status, QC decisions, incorporation preview,
+  and incorporation confirmation;
+- report one current state and next action per target;
+- revalidate artifact hashes whenever status is read;
+- test multiple targets representing approval, rejection, and failure;
+- retain the SSH-only and copied-data boundaries.
+
+### R4 Result
+
+Status: successful production-readiness trial on 2026-07-29.
+
+- Context-managed registry connections now close after commit or rollback;
+  registry and remote-backend tests emit no Python 3.13 `ResourceWarning`.
+- The consolidated CLI reports one state, integrity result, next action, and
+  latest event per target.
+- Three-target tests cover approved, rejected, and failed paths.
+- A changed artifact overrides workflow state with
+  `ARTIFACT_HASH_MISMATCH` and `STOP_AND_INVESTIGATE`.
+- The deployed Firebird command reported the real isolated target as
+  `INCORPORATED_IN_TEST_COPY`, with valid artifacts and next action `COMPLETE`.
+- No production path or authoritative dataset was added to the R4 config.
+
+## Reset Stage R5: Thin GUI Prototype
+
+R5 is the next stage. It will be a small Mac interface over the R4 JSON command,
+not a new workflow engine. The first screen should show a queue with:
+
+- target/video name;
+- current stage;
+- next required action;
+- artifact-integrity warning;
+- buttons only for actions valid in the selected state.
+
+The initial prototype should support review, approve/reject with a reason,
+retry request, incorporation preview, and copied-data confirmation. It should
+be tested with the same isolated Firebird targets before any production
+adoption decision.
