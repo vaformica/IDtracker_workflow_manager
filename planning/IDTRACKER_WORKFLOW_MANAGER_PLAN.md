@@ -1482,3 +1482,28 @@ The user should only need to identify:
 - occupied cells.
 
 Everything else should be attachable later through the registry.
+
+## 24. Firebird-Side Orchestration Revision
+
+Operator testing found that the custom Tk Mac interface was too clunky to
+remain the primary architecture. Preserve its code temporarily as a prototype
+and recovery reference, but do not expand it as the workflow engine.
+
+```text
+operator
+  -> SSH and versioned JSON
+  -> Firebird backend
+  -> authoritative SQLite scientific registry
+  -> Prefect execution state and retries
+  -> SLURM / IDtracker / post-processing
+```
+
+Prefect is not the scientific database. `tracking_target_id`, immutable TOML
+versions, run attempts, human QC decisions, and provenance remain in SQLite.
+Prefect flow-run IDs are execution references linked from registry attempts.
+The optional Stage 11A spike must prove successful and failed/retried simulated
+flows locally before any Firebird deployment is considered.
+
+Do not expose a Prefect web service to Mac operators. Normal access continues
+through SSH. Do not install a Prefect service or worker on Firebird without
+explicit deployment authorization and an isolated test configuration.

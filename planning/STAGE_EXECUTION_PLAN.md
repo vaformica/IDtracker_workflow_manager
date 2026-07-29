@@ -596,15 +596,56 @@ Requirements:
 8. Add focused tests, update documentation, and commit the result.
 ```
 
-## Stage 12: IDtracker Run Manager And Run-Failure Tracking
+## Stage 11A: Firebird-Side Prefect Architecture Spike
 
-Goal: launch and track IDtracker runs for cells whose setup was explicitly
-approved in Stage 11, and make every failed/stalled/incomplete run a visible
-Needs-attention item.
+Goal: determine whether Prefect can provide execution state, retries, and
+failure monitoring without exposing a web service to operators or giving up
+the stable scientific registry.
+
+Implementation status: completed as an isolated, simulated proof of concept.
+The optional Prefect flow runs on the machine where the backend is installed,
+while the normal operator boundary remains SSH plus versioned JSON. It does
+not submit IDtracker, mutate the scientific registry, or touch raw files.
+
+```text
+operator
+  -> SSH JSON backend
+  -> authoritative SQLite scientific registry on Firebird
+  -> optional Prefect orchestration on Firebird
+  -> later SLURM/IDtracker/post-processing adapters
+```
+
+The Tk Mac GUI is no longer the intended primary workflow. Existing GUI code
+is retained temporarily as a prototype and recovery reference; deleting or
+packaging it is not part of this spike.
 
 Deliverables:
 
-- `idtracker_runs` table with attempt history, exact TOML version, session path,
+- Optional `orchestration` dependency group rather than a mandatory dependency.
+- A simulated Prefect flow with the intended high-level execution boundaries.
+- One retry for a deliberately failed simulated step.
+- A JSON receipt containing flow state, flow-run identity, and attempt counts.
+- An SSH/backend `orchestration_status` operation that does not start Prefect
+  or mutate the registry.
+- Tests that remain runnable without Prefect installed.
+- Isolated execution of successful and deliberately failed/retried flows.
+
+Prefect is an execution ledger, not the authority for video/cell/TOML
+scientific identity. Operators do not need the Prefect UI. No Prefect server
+or worker may be installed on Firebird without separate explicit deployment
+authorization.
+
+## Stage 12: Prefect-Backed IDtracker Run Manager And Run-Failure Tracking
+
+Goal: if Stage 11A succeeds, launch and track IDtracker runs for cells whose
+setup was explicitly approved in Stage 11, using Prefect on Firebird for
+execution state and retries while keeping SQLite authoritative for scientific
+identity and attempt history.
+
+Deliverables:
+
+- `idtracker_runs` table with attempt history, Prefect flow-run identity, exact
+  TOML version, session path,
   timestamps, scheduler/process state, log/error references, and retry links.
 - Firebird-side launch/retry actions only for approved current TOMLs; no Mac
   direct run or mounted filesystem.
@@ -719,8 +760,8 @@ Requirements:
 
 Use a new chat for implementation once ready.
 
-Stages 0 through 11 are complete. The earlier normal GUI is superseded; Stage
-12 is the current implementation unit.
+Stages 0 through 11A are complete. The earlier normal GUI is superseded; Stage
+12 is the next implementation unit only after the Prefect spike is reviewed.
 Point Codex to:
 
 ```text

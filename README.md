@@ -21,8 +21,15 @@ work. Stage 11 implements the central-drop redesign: videos and TOMLs arrive
 in central Firebird locations, the app recursively inventories them, and a
 cross-session **Needs attention** queue shows setup work. The normal workspace
 is two-pane—video list plus one large review panel—not a file browser or
-administrative tab set. IDtracker execution, processing, QC, and data
-incorporation remain later stages.
+administrative tab set.
+
+Operator testing also showed that the custom Tk Mac GUI should not remain the
+primary architecture. Stage 11A therefore adds an isolated Prefect proof of
+concept for Firebird-side execution state, retries, and failure monitoring.
+The scientific SQLite registry remains authoritative and the operator boundary
+remains SSH plus versioned JSON; Prefect is optional infrastructure behind that
+boundary. IDtracker execution, processing, QC, and data incorporation remain
+later stages.
 
 Stage 7 adds conservative existing-data inventory and identity review to the
 installable SSH-only Mac application. It recursively inventories only
@@ -68,18 +75,21 @@ standalone prototype is the scientifically preferred post-processing code.
 - Python 3.10 or newer
 - `make` (optional; the underlying test command can be run directly)
 
-The Stage 7 Python package has no third-party runtime dependencies. The Mac app
-requires Tkinter plus the system `ssh` and `scp` commands. Still generation in
-the local prototype requires an external `ffmpeg` executable available on
+The core Python package has no third-party runtime dependencies. The optional
+Stage 11A orchestration spike requires Prefect 3. The retained prototype Mac
+app requires Tkinter plus the system `ssh` and `scp` commands. Still generation
+in the local prototype requires an external `ffmpeg` executable available on
 `PATH`. In the planned shared deployment, ffmpeg runs on Firebird.
 
 ## Planned shared deployment
 
 ```text
-Installable Mac app
+Operator command or future thin client
   -> SSH with each user's Firebird account
   -> Firebird remote backend
-  -> authoritative SQLite, videos, stills, and reports on Firebird
+  -> authoritative SQLite scientific registry
+  -> optional Prefect execution layer
+  -> later SLURM, IDtracker, and post-processing adapters
 ```
 
 All videos remain on Firebird. The Mac app will remotely browse approved video
@@ -93,6 +103,10 @@ drop locations. Suggestions remain explicitly reviewable and are never
 attached or approved automatically. Database IDs, raw directory browsing, and
 recovery tools belong behind Advanced/Admin, not in the ordinary workflow.
 
+`orchestration_status` reports whether Prefect is installed on the backend
+without starting a flow, starting a server, or writing the registry. No Prefect
+service is installed on Firebird by this repository stage.
+
 ## Setup
 
 Create and activate a virtual environment from the repository root:
@@ -105,6 +119,33 @@ python -m pip install --editable .
 
 An editable install makes the `src/` package importable while it is under
 development.
+
+To run the isolated Prefect spike, install its optional dependency in a test
+environment:
+
+```bash
+python -m pip install --editable ".[orchestration]"
+```
+
+Run a successful simulated flow:
+
+```bash
+idtracker-prefect-spike --tracking-target-id target_test_A1
+```
+
+Or verify retry and failure visibility:
+
+```bash
+idtracker-prefect-spike \
+  --tracking-target-id target_test_A1 \
+  --fail-step submit_idtracker
+```
+
+Both commands are simulations. They do not launch IDtracker, modify raw files,
+or update the authoritative registry.
+
+The tested result and Stage 12 boundary are recorded in
+[`planning/PREFECT_ARCHITECTURE_SPIKE.md`](planning/PREFECT_ARCHITECTURE_SPIKE.md).
 
 ## Run tests
 
