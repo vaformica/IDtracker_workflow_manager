@@ -257,34 +257,55 @@ class RemoteIntakeApp:
         review_panel = ttk.LabelFrame(body, text="Selected video")
         body.add(queue_panel, weight=2)
         body.add(review_panel, weight=3)
+        review_canvas = tk.Canvas(review_panel, highlightthickness=0)
+        review_scrollbar = ttk.Scrollbar(
+            review_panel, orient="vertical", command=review_canvas.yview
+        )
+        review_canvas.configure(yscrollcommand=review_scrollbar.set)
+        review_canvas.pack(side="left", fill="both", expand=True)
+        review_scrollbar.pack(side="right", fill="y")
+        review_content = ttk.Frame(review_canvas)
+        review_content_window = review_canvas.create_window(
+            (0, 0), window=review_content, anchor="nw"
+        )
+        review_content.bind(
+            "<Configure>",
+            lambda _: review_canvas.configure(scrollregion=review_canvas.bbox("all")),
+        )
+        review_canvas.bind(
+            "<Configure>",
+            lambda event: review_canvas.itemconfigure(
+                review_content_window, width=event.width
+            ),
+        )
         self.pipeline_tree = self._session_list(queue_panel, ("session", "video", "status", "next"))
         self.pipeline_tree.bind("<<TreeviewSelect>>", lambda _: self._open_pipeline_item())
         self.pipeline_rows: dict[str, dict[str, Any]] = {}
         self.pipeline_items: list[dict[str, Any]] = []
         self.pipeline_title = tk.StringVar(value="Select one video from the queue.")
-        ttk.Label(review_panel, textvariable=self.pipeline_title, wraplength=700, font=("TkDefaultFont", 12, "bold")).pack(anchor="w", padx=8, pady=6)
+        ttk.Label(review_content, textvariable=self.pipeline_title, wraplength=700, font=("TkDefaultFont", 12, "bold")).pack(anchor="w", padx=8, pady=6)
         self.pipeline_image = ttk.Label(
-            review_panel,
+            review_content,
             text="Still will load without blocking the window. Click it to open full screen.",
             cursor="hand2",
         )
         self.pipeline_image.pack(fill="both", expand=True, padx=8, pady=4)
         self.pipeline_image.bind("<Button-1>", lambda _: self._open_fullscreen_still())
-        type_row = ttk.Frame(review_panel); type_row.pack(fill="x", padx=8, pady=4)
+        type_row = ttk.Frame(review_content); type_row.pack(fill="x", padx=8, pady=4)
         ttk.Label(type_row, text="Video type:").pack(side="left")
         self.pipeline_type = tk.StringVar(value="fight")
         picker = ttk.Combobox(type_row, textvariable=self.pipeline_type, values=("ba", "fight"), state="readonly", width=10)
         picker.pack(side="left", padx=6); picker.bind("<<ComboboxSelected>>", lambda _: self._render_pipeline_review())
-        controls = ttk.Frame(review_panel); controls.pack(fill="x", padx=8)
+        controls = ttk.Frame(review_content); controls.pack(fill="x", padx=8)
         ttk.Button(controls, text="Check all", command=lambda: self._set_pipeline_cells(True)).pack(side="left")
         ttk.Button(controls, text="Uncheck all", command=lambda: self._set_pipeline_cells(False)).pack(side="left", padx=6)
-        self.pipeline_cells_frame = ttk.LabelFrame(review_panel, text="Occupied cells")
+        self.pipeline_cells_frame = ttk.LabelFrame(review_content, text="Occupied cells")
         self.pipeline_cells_frame.pack(fill="x", padx=8, pady=5)
-        self.pipeline_tomls_frame = ttk.LabelFrame(review_panel, text="TOMLs found for this video")
+        self.pipeline_tomls_frame = ttk.LabelFrame(review_content, text="TOMLs found for this video")
         self.pipeline_tomls_frame.pack(fill="both", expand=True, padx=8, pady=5)
         self.pipeline_summary = tk.StringVar(value="Nothing is saved until you choose Save setup.")
-        ttk.Label(review_panel, textvariable=self.pipeline_summary, wraplength=700).pack(anchor="w", padx=8)
-        footer = ttk.Frame(review_panel); footer.pack(fill="x", padx=8, pady=8)
+        ttk.Label(review_content, textvariable=self.pipeline_summary, wraplength=700).pack(anchor="w", padx=8)
+        footer = ttk.Frame(review_content); footer.pack(fill="x", padx=8, pady=8)
         ttk.Button(footer, text="Save setup", command=lambda: self._save_pipeline_setup(False)).pack(side="left")
         ttk.Button(footer, text="Save and next video", command=lambda: self._save_pipeline_setup(True)).pack(side="left", padx=6)
         self.pipeline_review: dict[str, Any] | None = None
