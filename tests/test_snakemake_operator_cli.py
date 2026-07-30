@@ -99,6 +99,8 @@ class OperatorCLITest(unittest.TestCase):
         self.assertIn("approve or reject", action)
         where, action = R4.display_text("POSTPROCESSING")
         self.assertEqual(where, "5 of 8 — Creating results and review PDF")
+        where, action = R4.display_text("READY_FOR_POSTPROCESSING")
+        self.assertEqual(action, "Run the Python analysis")
 
 
 if __name__ == "__main__":

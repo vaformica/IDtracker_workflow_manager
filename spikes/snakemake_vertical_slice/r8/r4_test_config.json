@@ -1,0 +1,14 @@
+{
+  "allowed_root": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing",
+  "default_test_dataset": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/work/copied_scientific_data.csv",
+  "default_test_preview_directory": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/work/gui_incorporation_preview",
+  "incorporation_receipts": {
+    "R8_COMPLETE_TEST_COPY": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/work/complete_incorporation.json"
+  },
+  "qc_database": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/work/qc.sqlite",
+  "r2_cli": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r2/source/qc_ledger.py",
+  "r3_cli": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r3/source/incorporate.py",
+  "r7_cli": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r7/source/run_manager.py",
+  "r7_config": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/source/r7_test_config.json",
+  "r7_database": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/work/runs.sqlite"
+}

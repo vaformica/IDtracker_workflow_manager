@@ -1,0 +1,11 @@
+{
+  "allowed_root": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing",
+  "base_snakemake_config": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r1/source/firebird_config.json",
+  "r2_cli": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r2/source/qc_ledger.py",
+  "r7_cli": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r7/source/run_manager.py",
+  "r7_config": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/source/r7_test_config.json",
+  "source_results": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r1/work/postprocessing/results.csv",
+  "source_idtracker_receipt": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r1/work/idtracker/complete.json",
+  "source_review": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r1/work/postprocessing/review.pdf",
+  "workspace": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/work"
+}

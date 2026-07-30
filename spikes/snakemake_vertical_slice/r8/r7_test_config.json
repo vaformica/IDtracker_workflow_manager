@@ -1,0 +1,35 @@
+{
+  "allowed_root": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing",
+  "cores": 4,
+  "database": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/work/runs.sqlite",
+  "jobs": 2,
+  "latency_wait": 60,
+  "logs_directory": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/work/logs",
+  "qc_database": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/work/qc.sqlite",
+  "r2_cli": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r2/source/qc_ledger.py",
+  "snakefile": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r1/source/Snakefile",
+  "snakemake": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_venv/bin/snakemake",
+  "targets": {
+    "R8_FAILED_IDTRACKER": {
+      "entry_stage": "IDTRACKER",
+      "idtracker_receipt": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/work/failed/idtracker/complete.json",
+      "qc_receipt": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/work/failed/postprocessing/complete.json",
+      "snakemake_config": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/source/failed_target.json",
+      "working_directory": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r1/source"
+    },
+    "R8_READY_IDTRACKER": {
+      "entry_stage": "IDTRACKER",
+      "idtracker_receipt": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/work/idtracker_target/idtracker/complete.json",
+      "qc_receipt": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/work/idtracker_target/postprocessing/complete.json",
+      "snakemake_config": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/source/idtracker_target.json",
+      "working_directory": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r1/source"
+    },
+    "R8_READY_PYTHON_ANALYSIS": {
+      "entry_stage": "POSTPROCESSING",
+      "idtracker_receipt": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/work/python_target/idtracker/complete.json",
+      "qc_receipt": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/work/python_target/postprocessing/complete.json",
+      "snakemake_config": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r8/source/python_target.json",
+      "working_directory": "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/snakemake_r1/source"
+    }
+  }
+}

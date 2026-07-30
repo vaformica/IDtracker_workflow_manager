@@ -413,6 +413,28 @@ Requirements:
 R8 is the immediate next priority. It will reveal interface problems before
 discovery adds many files.
 
+#### R8 Result
+
+Status: successful actionable copied-data queue on 2026-07-30.
+
+- One reset command creates seven isolated targets covering ready for
+  IDtracker, ready for Python analysis, ready for review, rejected, failed,
+  approved, and complete.
+- The reset refuses to run while attempts are queued/running and can delete
+  only the exact `snakemake_r8/work` directory.
+- The Mac GUI now points to the R8 test configuration and explains why buttons
+  are enabled or disabled for the selected pipeline position.
+- **Approve**, **Request rerun**, failure-log loading, incorporation preview,
+  and confirmation were exercised against the Firebird test queue.
+- Confirmed copied-data incorporation advanced immediately to
+  `8 of 8 — Complete in the test copy`.
+- **Run Python analysis** submitted real SLURM job `858264`, ran the
+  authoritative post-processing rule using a copied completed IDtracker
+  session, generated new review artifacts, and reached `READY_FOR_QC`.
+- The R8 queue was reset after verification so the operator can test all seven
+  starting states.
+- No production path, raw source, or authoritative dataset was modified.
+
 ### Reset Stage R9: Discovery, Stills, Cells, and TOML Setup
 
 Goal: add the beginning of the real daily workflow.

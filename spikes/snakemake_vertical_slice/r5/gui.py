@@ -20,7 +20,11 @@ DEFAULT_REMOTE_DIRECTORY = (
     "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/"
     "snakemake_r4/source"
 )
-DEFAULT_REMOTE_COMMAND = "python3 workflow.py --config firebird_config.json"
+DEFAULT_REMOTE_COMMAND = (
+    "python3 workflow.py --config "
+    "/data/labs/vformic1-swat-lab/IDtracker_workflow_manager_testing/"
+    "snakemake_r8/source/r4_test_config.json"
+)
 PREFETCH_LIMIT = 5
 CACHE_DIRECTORY = (
     Path.home() / "Library" / "Caches" / "IDtrackerWorkflowManager" / "reviews"
@@ -30,6 +34,7 @@ CACHE_DIRECTORY = (
 def available_actions(state: str) -> tuple[str, ...]:
     return {
         "READY_FOR_IDTRACKER": ("details", "submit"),
+        "READY_FOR_POSTPROCESSING": ("details", "run_analysis"),
         "QUEUED": ("details",),
         "RUNNING": ("details",),
         "POSTPROCESSING": ("details",),
@@ -208,6 +213,11 @@ class WorkflowGUI:
             "submit": ttk.Button(
                 actions, text="Submit to IDtracker", command=self.submit_idtracker
             ),
+            "run_analysis": ttk.Button(
+                actions,
+                text="Run Python analysis",
+                command=self.run_analysis,
+            ),
             "open_review": ttk.Button(
                 actions, text="Open review PDF", command=self.open_review
             ),
@@ -229,6 +239,14 @@ class WorkflowGUI:
         for button in self.action_buttons.values():
             button.pack(side="left", padx=(0, 8))
         self._set_actions(())
+        self.action_hint = tk.StringVar(
+            value="Select a target to see its available actions."
+        )
+        ttk.Label(
+            workflow,
+            textvariable=self.action_hint,
+            wraplength=1100,
+        ).pack(fill="x", pady=(6, 0))
 
         log_frame = ttk.Frame(diagnostics)
         log_frame.pack(fill="both", expand=True, padx=6, pady=6)
@@ -287,11 +305,30 @@ class WorkflowGUI:
         if row is None:
             self.summary.set("Select a target.")
             self._set_actions(())
+            self.action_hint.set(
+                "Select a target to see its available actions."
+            )
             return
         self.summary.set(
             f"{row['target']} — {row['where']}. {row['action']}."
         )
-        self._set_actions(available_actions(row["state"]))
+        enabled = available_actions(row["state"])
+        self._set_actions(enabled)
+        friendly = {
+            "details": "Details",
+            "submit": "Submit to IDtracker",
+            "run_analysis": "Run Python analysis",
+            "open_review": "Open review PDF",
+            "approve": "Approve",
+            "reject": "Reject",
+            "retry": "Request retry",
+            "preview": "Preview incorporation",
+        }
+        self.action_hint.set(
+            "Available now: "
+            + ", ".join(friendly[name] for name in enabled)
+            + f". Other buttons are disabled because this file is at: {row['where']}."
+        )
 
     def _set_actions(self, enabled: tuple[str, ...]) -> None:
         for name, button in self.action_buttons.items():
@@ -374,6 +411,9 @@ class WorkflowGUI:
             item_by_target[row["target"]] = item
         self.summary.set(f"{len(rows)} file target(s). Select one to continue.")
         self._set_actions(())
+        self.action_hint.set(
+            "Select a target to see why each action is enabled or disabled."
+        )
         if self.pending_advance_from:
             target = next_review_target(rows, self.pending_advance_from)
             self.pending_advance_from = None
@@ -650,18 +690,36 @@ class WorkflowGUI:
             lambda _result: self.refresh(),
         )
 
+    def run_analysis(self) -> None:
+        row = self._selected()
+        if not row:
+            return
+        if not messagebox.askyesno(
+            "Run Python analysis",
+            (
+                "Run the authoritative post-processing script on Firebird "
+                f"for this target?\n\n{row['target']}"
+            ),
+        ):
+            return
+        self._background(
+            "Submitting Python analysis",
+            lambda: self._remote(["submit-idtracker", row["target"]]),
+            lambda _result: self.refresh(),
+        )
+
     def preview(self) -> None:
         row = self._selected()
         if not row:
             return
-        dataset = simpledialog.askstring(
+        dataset = row.get("test_dataset") or simpledialog.askstring(
             "Copied test dataset",
             "Firebird path to the COPIED test CSV:",
             parent=self.root,
         )
         if not dataset:
             return
-        output = simpledialog.askstring(
+        output = row.get("test_preview_directory") or simpledialog.askstring(
             "Preview folder",
             "New Firebird folder for this preview:",
             parent=self.root,

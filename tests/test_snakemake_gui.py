@@ -27,6 +27,10 @@ class R5GUIContractTest(unittest.TestCase):
         self.assertEqual(
             GUI.available_actions("ARTIFACT_HASH_MISMATCH"), ("details",)
         )
+        self.assertEqual(
+            GUI.available_actions("READY_FOR_POSTPROCESSING"),
+            ("details", "run_analysis"),
+        )
 
     def test_remote_command_quotes_operator_values(self) -> None:
         command = GUI.remote_shell_command(

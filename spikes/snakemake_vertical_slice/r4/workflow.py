@@ -33,7 +33,13 @@ def load_config(path: Path) -> dict[str, Any]:
         candidate = Path(config[key]).resolve(strict=True)
         if root not in candidate.parents:
             raise ValueError(f"{key} is outside allowed_root")
-    for key in ("r7_database", "r7_cli", "r7_config"):
+    for key in (
+        "r7_database",
+        "r7_cli",
+        "r7_config",
+        "default_test_dataset",
+        "default_test_preview_directory",
+    ):
         if config.get(key):
             candidate = Path(config[key]).resolve(strict=False)
             if root not in candidate.parents:
@@ -55,6 +61,10 @@ def display_text(state: str) -> tuple[str, str]:
         "POSTPROCESSING": (
             "5 of 8 — Creating results and review PDF",
             "No action needed",
+        ),
+        "READY_FOR_POSTPROCESSING": (
+            "5 of 8 — Ready to create analysis results",
+            "Run the Python analysis",
         ),
         "READY_FOR_QC": (
             "6 of 8 — Ready for your review",
@@ -124,6 +134,22 @@ def target_statuses(config: dict[str, Any]) -> list[dict[str, Any]]:
                 if config.get("incorporation_receipts")
                 else None
             )
+            default_receipt = (
+                Path(config["default_test_preview_directory"])
+                / "incorporation_receipt.json"
+                if config.get("default_test_preview_directory")
+                else None
+            )
+            if (
+                (receipt_path is None or not receipt_path.is_file())
+                and default_receipt is not None
+                and default_receipt.is_file()
+            ):
+                candidate = json.loads(
+                    default_receipt.read_text(encoding="utf-8")
+                )
+                if candidate.get("target_id") == target["target_id"]:
+                    receipt_path = default_receipt
             incorporated = False
             if receipt_path and receipt_path.is_file():
                 receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
@@ -159,6 +185,10 @@ def target_statuses(config: dict[str, Any]) -> list[dict[str, Any]]:
                         "results_sha256": target["results_sha256"],
                         "review_sha256": target["review_sha256"],
                     },
+                    "test_dataset": config.get("default_test_dataset"),
+                    "test_preview_directory": config.get(
+                        "default_test_preview_directory"
+                    ),
                     "next": {
                         "READY_FOR_QC": "REVIEW_AND_DECIDE",
                         "APPROVED_AWAITING_INCORPORATION": "PREVIEW_INCORPORATION",
@@ -211,12 +241,17 @@ def target_statuses(config: dict[str, Any]) -> list[dict[str, Any]]:
                 receipt = Path(target_config.get("idtracker_receipt", ""))
                 if (
                     state == "RUNNING"
-                    and attempt["started_at"]
-                    and receipt.is_file()
-                    and receipt.stat().st_mtime
-                    >= datetime.fromisoformat(
-                        attempt["started_at"]
-                    ).timestamp()
+                    and (
+                        target_config.get("entry_stage") == "POSTPROCESSING"
+                        or (
+                            attempt["started_at"]
+                            and receipt.is_file()
+                            and receipt.stat().st_mtime
+                            >= datetime.fromisoformat(
+                                attempt["started_at"]
+                            ).timestamp()
+                        )
+                    )
                 ):
                     state = "POSTPROCESSING"
                 where, action = display_text(state)
@@ -242,11 +277,19 @@ def target_statuses(config: dict[str, Any]) -> list[dict[str, Any]]:
             for target_id in configured:
                 if target_id in known or target_id in attempt_targets:
                     continue
-                where, action = display_text("READY_FOR_IDTRACKER")
+                entry_stage = configured[target_id].get(
+                    "entry_stage", "IDTRACKER"
+                )
+                state = (
+                    "READY_FOR_POSTPROCESSING"
+                    if entry_stage == "POSTPROCESSING"
+                    else "READY_FOR_IDTRACKER"
+                )
+                where, action = display_text(state)
                 output.append(
                     {
                         "target": target_id,
-                        "state": "READY_FOR_IDTRACKER",
+                        "state": state,
                         "where": where,
                         "action": action,
                         "latest_event": "READY",
@@ -256,7 +299,7 @@ def target_statuses(config: dict[str, Any]) -> list[dict[str, Any]]:
                         "review_sha256": "",
                         "next": action,
                         "details": {
-                            "internal_state": "READY_FOR_IDTRACKER",
+                            "internal_state": state,
                             "configuration": "server-owned",
                         },
                     }
