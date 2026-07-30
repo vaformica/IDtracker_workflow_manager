@@ -374,16 +374,141 @@ The **Details…** window contains internal state, attempt number, coordinator
 PID, timestamps, paths, hashes, and failure information. It can load the last
 200 lines of the Firebird run log into the copyable diagnostic panel.
 
-## Reset Stage R8: Discovery and Missing TOMLs
+## Revised Implementation Priority After R7
 
-R8 will add the front of the workflow to the same queue:
+The isolated backend actions exist, but the GUI currently exposes only one
+already-complete target. Disabled state-specific buttons are therefore
+technically correct but impossible for an operator to evaluate. Before adding
+more production scope, every important button must be exercised through the
+GUI against copied Firebird targets.
+
+### Reset Stage R8: Actionable Test Queue
+
+Goal: make the GUI testable as a workflow rather than as a completed-status
+viewer.
+
+Create isolated copied-data targets representing:
+
+- ready to submit to IDtracker;
+- queued/running;
+- IDtracker or post-processing failure;
+- ready to run the Python post-processing script;
+- ready for PDF review;
+- rejected and eligible for correction/rerun;
+- approved and ready for copied-data incorporation;
+- complete.
+
+Requirements:
+
+- every enabled GUI button must invoke a real isolated backend action;
+- disabled buttons must show a short explanation of why they are unavailable;
+- show visible progress or completion feedback after every click;
+- test **Submit to IDtracker**, **Run Python analysis**, **Approve**,
+  **Reject**, **Request rerun**, **Preview incorporation**, and **Confirm**;
+- preserve attempt, rejection, correction, and rerun history;
+- advance to the next reviewable target after approval or rejection;
+- include a one-command reset that recreates the copied test queue;
+- make no production writes.
+
+R8 is the immediate next priority. It will reveal interface problems before
+discovery adds many files.
+
+### Reset Stage R9: Discovery, Stills, Cells, and TOML Setup
+
+Goal: add the beginning of the real daily workflow.
+
+Requirements:
 
 - recursively inventory configured central Firebird folders for MP4 and AVI;
-- identify new files by canonical path, filename evidence, content hash, and
-  registry provenance rather than creation or modification dates;
+- compare canonical path, filename evidence, content hash, and registry
+  provenance rather than file creation/modification dates;
+- report new, known, changed, missing, partial, and too-new files;
 - find TOMLs whose content references each video;
-- display confirmed TOMLs, suggested cell matches, and missing-cell TOMLs;
-- let the operator confirm occupied cells and create only missing TOMLs;
-- require explicit approval before a target becomes ready for IDtracker;
-- never auto-register, auto-attach, overwrite, or silently infer scientific
-  identity.
+- show confirmed TOMLs, suggested matches, and cells lacking TOMLs;
+- generate one Firebird-side still only when missing, hash it, and cache the
+  disposable PNG on the Mac;
+- open the still at full size and provide BA A1-D5 and fight A1-C4 cell grids
+  with Check all and Uncheck all;
+- create only missing TOMLs and never duplicate an existing cell target;
+- require explicit approval of suggested matches and occupied cells;
+- never auto-register, auto-attach, overwrite, or silently infer identity.
+
+Successful setup moves a target to the human-readable state:
+`2 of 8 — Ready to run IDtracker`.
+
+### Reset Stage R10: Multi-Target IDtracker Execution
+
+Goal: harden the R7 submission proof for daily multi-user operation.
+
+Requirements:
+
+- submit approved targets through the server-owned Snakemake SLURM executor;
+- show queued/running progress without blocking the Mac GUI;
+- record SLURM job ID, attempt number, authenticated submitter, and timestamps;
+- prevent double submission;
+- detect validated IDtracker completion rather than relying only on exit code;
+- expose failed-job logs in **Details…** and the copyable diagnostic panel;
+- retry as a new attempt while preserving the failed attempt;
+- test simultaneous copied targets submitted by different authenticated users.
+
+### Reset Stage R11: Python Post-Processing
+
+Goal: connect validated IDtracker output to the authoritative Python
+post-processing implementation.
+
+Requirements:
+
+- use the current `IDtracker_postprocessing_prototype` code on Firebird;
+- require an explicit positive analysis start frame and preserve its source;
+- offer **Run Python analysis** when automatic handoff has not occurred;
+- run through SLURM with visible queued/running/failure states;
+- produce and hash exactly one review CSV and PDF per attempt;
+- preserve failed and superseded attempts;
+- prefetch the finished PDF into the verified rapid-review cache;
+- move successful targets to `6 of 8 — Ready for your review`.
+
+### Reset Stage R12: Approval, Rejection, and Scientific Reruns
+
+Goal: complete the human correction loop.
+
+Requirements:
+
+- make Approve and Reject operate on the exact displayed PDF/CSV hashes;
+- require a reason for rejection;
+- after rejection, show whether the correction requires a new TOML,
+  IDtracker rerun, post-processing rerun, or review-only correction;
+- version corrected TOMLs without altering raw sources;
+- create new IDtracker and post-processing attempts as needed;
+- preserve every prior attempt and decision;
+- begin a new approval cycle for new artifact hashes;
+- automatically open the next cached review PDF.
+
+### Reset Stage R13: Controlled Data Incorporation
+
+Goal: promote approved results only after the complete operational loop is
+trusted.
+
+Requirements:
+
+- preview exact additions and conflicts;
+- require confirmation separate from scientific approval;
+- test repeatedly against copied authoritative data;
+- retain input, before, proposed, and resulting hashes;
+- keep identical reapplication idempotent;
+- refuse conflicting target versions;
+- require a separate explicit production-adoption decision before configuring
+  the authoritative dataset path.
+
+### Reset Stage R14: Multi-User Acceptance and Mac Packaging
+
+Goal: validate the whole workflow with lab users before release.
+
+Requirements:
+
+- test concurrent SSH users and serialized Firebird mutations;
+- provide a signed or clearly documented Mac application build;
+- remember only non-sensitive connection settings;
+- include connection diagnostics and exportable logs;
+- write a short visual testing guide;
+- run an acceptance trial on several copied daily sessions;
+- document backup, recovery, upgrade, and support procedures.
