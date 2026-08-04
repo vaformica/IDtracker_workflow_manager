@@ -463,6 +463,32 @@ Requirements:
 Successful setup moves a target to the human-readable state:
 `2 of 8 — Ready to run IDtracker`.
 
+#### R9 Result
+
+Status: focused discovery and setup-review interface implemented on 2026-08-03.
+
+- The dedicated Mac screen uses SSH only and is fixed to the isolated Firebird
+  test backend for operator testing.
+- The central copied-video queue is searchable, filterable, sortable, and
+  reports video type, setup position, selected cells, and cells missing TOMLs.
+- **Scan central folders** calls the existing conservative recursive inventory,
+  reports new/changed/too-new/partial/issue counts, and explicitly states that
+  nothing was approved automatically.
+- Selecting a video loads its filename-based and TOML-content evidence without
+  blocking Tk, downloads one hash-verified Firebird-generated still, and opens
+  the original still in a real full-screen window.
+- BA A1-D5 and fight A1-C4 grids include **Check all** and **Uncheck all**.
+- TOMLs appear beside their suggested cells with plain-language evidence;
+  approval requires an explicit TOML selection and refuses two selected TOMLs
+  for one cell.
+- **Approve this video setup** shows a final natural-language summary and uses
+  the existing immutable, duplicate-safe Firebird registration and TOML import
+  boundary. Raw videos and source TOMLs remain unchanged.
+- A copyable diagnostic window is available from the main screen.
+- Real read-only Firebird verification found six copied videos, 20 matches for
+  the selected BA video, and a hash-verified frame-2000 still. No setup was
+  approved during developer verification.
+
 ### Reset Stage R10: Multi-Target IDtracker Execution
 
 Goal: harden the R7 submission proof for daily multi-user operation.
