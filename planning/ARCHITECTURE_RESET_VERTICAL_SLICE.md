@@ -441,6 +441,8 @@ Goal: add the beginning of the real daily workflow.
 
 Requirements:
 
+- keep the queue searchable and sortable by filename, cell, pipeline stage,
+  and attention/review status, with a one-click ready-for-review filter;
 - recursively inventory configured central Firebird folders for MP4 and AVI;
 - compare canonical path, filename evidence, content hash, and registry
   provenance rather than file creation/modification dates;
@@ -453,6 +455,9 @@ Requirements:
   with Check all and Uncheck all;
 - create only missing TOMLs and never duplicate an existing cell target;
 - require explicit approval of suggested matches and occupied cells;
+- present ordinary file, cell, TOML, and next-action information in natural
+  language; keep paths, hashes, raw JSON, and logs in a secondary technical
+  view;
 - never auto-register, auto-attach, overwrite, or silently infer identity.
 
 Successful setup moves a target to the human-readable state:
@@ -482,6 +487,9 @@ Requirements:
 
 - use the current `IDtracker_postprocessing_prototype` code on Firebird;
 - require an explicit positive analysis start frame and preserve its source;
+- expose the prototype's supported scientific parameters as validated,
+  documented controls; store the complete immutable settings and settings
+  hash for every attempt rather than editing an earlier attempt;
 - offer **Run Python analysis** when automatic handoff has not occurred;
 - run through SLURM with visible queued/running/failure states;
 - produce and hash exactly one review CSV and PDF per attempt;
@@ -497,9 +505,15 @@ Requirements:
 
 - make Approve and Reject operate on the exact displayed PDF/CSV hashes;
 - require a reason for rejection;
+- provide pre-populated rejection categories plus a required operator note;
 - after rejection, show whether the correction requires a new TOML,
   IDtracker rerun, post-processing rerun, or review-only correction;
 - version corrected TOMLs without altering raw sources;
+- provide validated TOML parameter controls for explicitly supported settings,
+  including detection threshold and blob-size limits, and show old versus new
+  values before creating the new version;
+- use dropdown choices for the rerun stage and preserve the selected category,
+  free-text reason, changed parameters, and authenticated operator;
 - create new IDtracker and post-processing attempts as needed;
 - preserve every prior attempt and decision;
 - begin a new approval cycle for new artifact hashes;
@@ -513,6 +527,11 @@ trusted.
 Requirements:
 
 - preview exact additions and conflicts;
+- show target, video, cell, animal-row examples, destination, and plain-language
+  duplicate classification before confirmation;
+- refuse exact duplicates and prior incorporations; show existing and proposed
+  records side by side for possible or conflicting video/cell duplicates and
+  never silently overwrite them;
 - require confirmation separate from scientific approval;
 - test repeatedly against copied authoritative data;
 - retain input, before, proposed, and resulting hashes;

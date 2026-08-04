@@ -71,6 +71,10 @@ class IncorporationTest(unittest.TestCase):
     def test_preview_then_separate_confirmation_is_auditable(self) -> None:
         preview = self.preview()
         self.assertEqual(preview["rows_added"], 2)
+        self.assertEqual(
+            [row["idtracker_animal_id"] for row in preview["proposed_rows_preview"]],
+            ["0", "1"],
+        )
         self.assertEqual(self.dataset.read_text(encoding="utf-8").count("\n"), 1)
 
         receipt = R3.confirm_preview(

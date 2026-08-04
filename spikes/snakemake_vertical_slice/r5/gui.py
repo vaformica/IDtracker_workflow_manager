@@ -30,6 +30,28 @@ CACHE_DIRECTORY = (
     Path.home() / "Library" / "Caches" / "IDtrackerWorkflowManager" / "reviews"
 )
 
+STAGE_FILTERS = (
+    "All pipeline stages",
+    "Ready for review",
+    "Needs attention",
+    "Ready to run",
+    "Complete",
+)
+REJECTION_REASONS = (
+    "Incorrect tracking or animal identity",
+    "TOML detection settings need adjustment",
+    "Wrong arena or occupied cell",
+    "Incorrect analysis start frame",
+    "Review PDF or results are incomplete",
+    "Other — explain below",
+)
+RERUN_STAGES = (
+    ("Correct TOML and rerun IDtracker", "IDTRACKER"),
+    ("Rerun IDtracker with the current TOML", "IDTRACKER"),
+    ("Rerun Python analysis", "POSTPROCESS"),
+    ("Regenerate review files only", "REVIEW"),
+)
+
 
 def available_actions(state: str) -> tuple[str, ...]:
     return {
@@ -88,6 +110,73 @@ def next_review_target(
     return None
 
 
+def matches_stage_filter(row: dict[str, Any], selected: str) -> bool:
+    state = row["state"]
+    if selected == "All pipeline stages":
+        return True
+    if selected == "Ready for review":
+        return state == "READY_FOR_QC" and bool(row["artifacts_valid"])
+    if selected == "Needs attention":
+        return state in {
+            "FAILED_NEEDS_ATTENTION",
+            "REJECTED_NEEDS_CORRECTION",
+            "ARTIFACT_HASH_MISMATCH",
+        }
+    if selected == "Ready to run":
+        return state in {"READY_FOR_IDTRACKER", "READY_FOR_POSTPROCESSING"}
+    if selected == "Complete":
+        return state == "INCORPORATED_IN_TEST_COPY"
+    return True
+
+
+def filter_rows(
+    rows: list[dict[str, Any]], query: str, stage_filter: str
+) -> list[dict[str, Any]]:
+    words = query.casefold().split()
+    output = []
+    for row in rows:
+        searchable = " ".join(
+            str(row.get(key, ""))
+            for key in ("target", "where", "action", "state")
+        ).casefold()
+        if all(word in searchable for word in words) and matches_stage_filter(
+            row, stage_filter
+        ):
+            output.append(row)
+    return output
+
+
+def incorporation_summary(preview: dict[str, Any]) -> str:
+    disposition = preview["disposition"]
+    if disposition == "ALREADY_PRESENT_IDENTICALLY":
+        outcome = (
+            "STOP — this exact target is already present. Nothing will be added."
+        )
+    else:
+        outcome = "Safe new result — no rows for this exact target were found."
+    examples = preview.get("proposed_rows_preview", [])
+    example_text = "\n".join(
+        "  • Animal "
+        + str(row.get("idtracker_animal_id", "unknown"))
+        + " from "
+        + str(row.get("tracking_target_id", preview["target_id"]))
+        for row in examples
+    )
+    if not example_text:
+        example_text = "  • No proposed rows"
+    return (
+        f"{outcome}\n\n"
+        f"Target: {preview['target_id']}\n"
+        f"Destination: {preview['dataset_path']}\n"
+        "Dataset type: COPIED TEST DATA — production data will not change\n\n"
+        f"Existing rows: {preview['rows_before']}\n"
+        f"New rows: {preview['rows_added']}\n"
+        f"Rows after confirmation: {preview['rows_after']}\n\n"
+        "Example proposed records:\n"
+        f"{example_text}"
+    )
+
+
 class WorkflowGUI:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -95,6 +184,9 @@ class WorkflowGUI:
         self.root.geometry("1200x800")
         self.root.minsize(900, 620)
         self.rows: dict[str, dict[str, Any]] = {}
+        self.all_rows: list[dict[str, Any]] = []
+        self.sort_column = "target"
+        self.sort_reverse = False
         self.busy = False
         self.log_lines: list[str] = []
         self.pending_advance_from: str | None = None
@@ -155,6 +247,30 @@ class WorkflowGUI:
             ),
         ).pack(anchor="w", pady=(0, 7))
 
+        filters = ttk.Frame(workflow)
+        filters.pack(fill="x", pady=(0, 7))
+        ttk.Label(filters, text="Find:").pack(side="left")
+        self.search_text = tk.StringVar()
+        search = ttk.Entry(filters, textvariable=self.search_text, width=34)
+        search.pack(side="left", padx=(6, 14))
+        self.search_text.trace_add("write", lambda *_args: self._render_rows())
+        ttk.Label(filters, text="Show:").pack(side="left")
+        self.stage_filter = tk.StringVar(value=STAGE_FILTERS[0])
+        stage = ttk.Combobox(
+            filters,
+            textvariable=self.stage_filter,
+            values=STAGE_FILTERS,
+            state="readonly",
+            width=24,
+        )
+        stage.pack(side="left", padx=6)
+        stage.bind("<<ComboboxSelected>>", lambda _event: self._render_rows())
+        ttk.Button(
+            filters,
+            text="Start rapid review",
+            command=self.start_rapid_review,
+        ).pack(side="right")
+
         table_frame = ttk.Frame(workflow)
         table_frame.pack(fill="both", expand=True)
         columns = ("target", "where", "action", "warning")
@@ -174,7 +290,11 @@ class WorkflowGUI:
             "warning": 110,
         }
         for column in columns:
-            self.tree.heading(column, text=headings[column])
+            self.tree.heading(
+                column,
+                text=headings[column],
+                command=lambda selected=column: self._sort_by(selected),
+            )
             self.tree.column(
                 column, width=widths[column], minwidth=80, stretch=True
             )
@@ -393,9 +513,42 @@ class WorkflowGUI:
         self._background("Refreshing workflow queue", lambda: self._remote(["status"]), self._show_rows)
 
     def _show_rows(self, rows: list[dict[str, Any]]) -> None:
+        self.all_rows = rows
+        self._render_rows()
+        self._prefetch(rows)
+        if self.poll_after_id is not None:
+            self.root.after_cancel(self.poll_after_id)
+            self.poll_after_id = None
+        if any(row["state"] in {"QUEUED", "RUNNING"} for row in rows):
+            self.poll_after_id = self.root.after(10000, self.refresh)
+
+    def _sort_by(self, column: str) -> None:
+        if self.sort_column == column:
+            self.sort_reverse = not self.sort_reverse
+        else:
+            self.sort_column = column
+            self.sort_reverse = False
+        self._render_rows()
+
+    def _render_rows(self) -> None:
         self.tree.delete(*self.tree.get_children())
         self.rows.clear()
         item_by_target: dict[str, str] = {}
+        rows = filter_rows(
+            self.all_rows,
+            self.search_text.get(),
+            self.stage_filter.get(),
+        )
+        value_key = {
+            "target": "target",
+            "where": "where",
+            "action": "action",
+            "warning": "artifacts_valid",
+        }[self.sort_column]
+        rows.sort(
+            key=lambda row: str(row.get(value_key, "")).casefold(),
+            reverse=self.sort_reverse,
+        )
         for row in rows:
             item = self.tree.insert(
                 "",
@@ -409,7 +562,10 @@ class WorkflowGUI:
             )
             self.rows[item] = row
             item_by_target[row["target"]] = item
-        self.summary.set(f"{len(rows)} file target(s). Select one to continue.")
+        self.summary.set(
+            f"Showing {len(rows)} of {len(self.all_rows)} file target(s). "
+            "Select one to continue."
+        )
         self._set_actions(())
         self.action_hint.set(
             "Select a target to see why each action is enabled or disabled."
@@ -424,12 +580,22 @@ class WorkflowGUI:
                 self.tree.see(item)
                 self._selection_changed()
                 self.root.after(100, self.open_review)
-        self._prefetch(rows)
-        if self.poll_after_id is not None:
-            self.root.after_cancel(self.poll_after_id)
-            self.poll_after_id = None
-        if any(row["state"] in {"QUEUED", "RUNNING"} for row in rows):
-            self.poll_after_id = self.root.after(10000, self.refresh)
+
+    def start_rapid_review(self) -> None:
+        self.stage_filter.set("Ready for review")
+        self._render_rows()
+        items = self.tree.get_children()
+        if not items:
+            messagebox.showinfo(
+                "Rapid review", "There are no verified files ready for review."
+            )
+            return
+        first = items[0]
+        self.tree.selection_set(first)
+        self.tree.focus(first)
+        self.tree.see(first)
+        self._selection_changed()
+        self.open_review()
 
     def _cache_state(self, row: dict[str, Any]) -> str:
         try:
@@ -533,8 +699,45 @@ class WorkflowGUI:
         ttk.Label(window, text=row["action"]).pack(
             anchor="w", padx=12, pady=(0, 10)
         )
-        frame = ttk.Frame(window)
-        frame.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        notebook = ttk.Notebook(window)
+        notebook.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        overview = ttk.Frame(notebook)
+        technical = ttk.Frame(notebook)
+        notebook.add(overview, text="Readable summary")
+        notebook.add(technical, text="Technical details")
+        details = row.get("details", {})
+        readable = (
+            f"File or target\n{row['target']}\n\n"
+            f"Current position\n{row['where']}\n\n"
+            f"What happens next\n{row['action']}\n\n"
+            f"Review files verified\n"
+            f"{'Yes' if row['artifacts_valid'] else 'No — stop and investigate'}\n\n"
+            f"Review PDF on this Mac\n{self._cache_state(row)}\n"
+        )
+        if details.get("latest_run_attempt"):
+            attempt = details["latest_run_attempt"]
+            readable += (
+                "\nLatest run attempt\n"
+                f"Attempt {attempt.get('attempt_number', 'unknown')} — "
+                f"{attempt.get('state', 'unknown')}\n"
+                f"Submitted by {attempt.get('submitted_by', 'unknown')}\n"
+            )
+        summary_text = tk.Text(overview, wrap="word", font=("", 13))
+        summary_scroll = ttk.Scrollbar(
+            overview,
+            orient="vertical",
+            command=summary_text.yview,
+            style="Large.Vertical.TScrollbar",
+        )
+        summary_text.configure(yscrollcommand=summary_scroll.set)
+        summary_text.grid(row=0, column=0, sticky="nsew")
+        summary_scroll.grid(row=0, column=1, sticky="ns")
+        overview.rowconfigure(0, weight=1)
+        overview.columnconfigure(0, weight=1)
+        summary_text.insert("1.0", readable)
+        summary_text.configure(state="disabled")
+
+        frame = technical
         text = tk.Text(frame, wrap="none", font=("Menlo", 11))
         vertical = ttk.Scrollbar(
             frame,
@@ -562,11 +765,11 @@ class WorkflowGUI:
             "next_action": row["action"],
             "artifacts_valid": row["artifacts_valid"],
             "review_pdf_cache": self._cache_state(row),
-            **row.get("details", {}),
+            **details,
         }
         text.insert("1.0", json.dumps(detail, indent=2, sort_keys=True))
         text.configure(state="disabled")
-        if row.get("details", {}).get("attempt_id"):
+        if details.get("attempt_id"):
             ttk.Button(
                 window,
                 text="Load run log into diagnostics",
@@ -606,10 +809,10 @@ class WorkflowGUI:
             return
         reason = None
         if decision == "REJECTED":
-            reason = simpledialog.askstring(
-                "Rejection reason",
-                "Explain what is wrong and what should be corrected:",
-                parent=self.root,
+            reason = self._choose_reason(
+                "Reject reviewed result",
+                "Choose the main problem and add a useful note for the rerun:",
+                REJECTION_REASONS,
             )
             if not reason:
                 return
@@ -650,17 +853,18 @@ class WorkflowGUI:
                 lambda _result: self.refresh(),
             )
             return
-        stage = simpledialog.askstring(
-            "Retry stage",
-            "Stage to rerun (for example IDTRACKER or POSTPROCESS):",
-            parent=self.root,
+        selected = self._choose_option(
+            "Choose correction",
+            "What needs to happen before this result can be reviewed again?",
+            tuple(label for label, _stage in RERUN_STAGES),
         )
-        if not stage:
+        if not selected:
             return
-        reason = simpledialog.askstring(
-            "Retry reason",
-            "Why is this retry needed?",
-            parent=self.root,
+        stage = dict(RERUN_STAGES)[selected]
+        reason = self._choose_reason(
+            "Reason for rerun",
+            "Choose the reason and add details for the next operator:",
+            REJECTION_REASONS,
         )
         if not reason:
             return
@@ -743,14 +947,13 @@ class WorkflowGUI:
 
     def _preview_ready(self, preview: dict[str, Any]) -> None:
         self.log("Preview created; no dataset change has occurred.")
+        summary = incorporation_summary(preview)
+        if preview["disposition"] == "ALREADY_PRESENT_IDENTICALLY":
+            messagebox.showwarning("Duplicate result — not added", summary)
+            return
         if not messagebox.askyesno(
-            "Confirm copied-data incorporation",
-            (
-                f"Rows before: {preview['rows_before']}\n"
-                f"Rows added: {preview['rows_added']}\n"
-                f"Rows after: {preview['rows_after']}\n\n"
-                "Confirm incorporation into the COPIED TEST dataset?"
-            ),
+            "Review proposed addition to copied test data",
+            summary + "\n\nAdd these approved records to the copied test data?",
         ):
             return
         preview_path = str(
@@ -769,6 +972,53 @@ class WorkflowGUI:
             ),
             lambda _result: self.refresh(),
         )
+
+    def _choose_option(
+        self, title: str, prompt: str, options: tuple[str, ...]
+    ) -> str | None:
+        window = tk.Toplevel(self.root)
+        window.title(title)
+        window.transient(self.root)
+        window.grab_set()
+        ttk.Label(window, text=prompt, wraplength=520).pack(
+            anchor="w", padx=14, pady=(14, 8)
+        )
+        selected = tk.StringVar(value=options[0])
+        ttk.Combobox(
+            window,
+            textvariable=selected,
+            values=options,
+            state="readonly",
+            width=48,
+        ).pack(fill="x", padx=14)
+        result: list[str] = []
+        buttons = ttk.Frame(window)
+        buttons.pack(fill="x", padx=14, pady=14)
+        ttk.Button(buttons, text="Cancel", command=window.destroy).pack(
+            side="right"
+        )
+        ttk.Button(
+            buttons,
+            text="Continue",
+            command=lambda: (result.append(selected.get()), window.destroy()),
+        ).pack(side="right", padx=(0, 8))
+        self.root.wait_window(window)
+        return result[0] if result else None
+
+    def _choose_reason(
+        self, title: str, prompt: str, options: tuple[str, ...]
+    ) -> str | None:
+        category = self._choose_option(title, prompt, options)
+        if not category:
+            return None
+        note = simpledialog.askstring(
+            title,
+            "Add a short note explaining what you observed:",
+            parent=self.root,
+        )
+        if not note:
+            return None
+        return f"{category}: {note.strip()}"
 
     def copy_log(self) -> None:
         content = "\n".join(self.log_lines)

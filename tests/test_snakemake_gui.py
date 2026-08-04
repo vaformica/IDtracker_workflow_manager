@@ -76,6 +76,56 @@ class R5GUIContractTest(unittest.TestCase):
             GUI.next_review_target(rows, "just-approved"), "next-good"
         )
 
+    def test_queue_filters_are_plain_language_and_composable(self) -> None:
+        rows = [
+            {
+                "target": "Camera_1_FIGHT_A1",
+                "state": "READY_FOR_QC",
+                "where": "6 of 8 — Ready for your review",
+                "action": "Open the PDF and approve or reject",
+                "artifacts_valid": True,
+            },
+            {
+                "target": "Camera_2_BA_B2",
+                "state": "FAILED_NEEDS_ATTENTION",
+                "where": "3 of 8 — IDtracker failed",
+                "action": "Inspect the failure",
+                "artifacts_valid": False,
+            },
+        ]
+        self.assertEqual(
+            [row["target"] for row in GUI.filter_rows(
+                rows, "fight", "Ready for review"
+            )],
+            ["Camera_1_FIGHT_A1"],
+        )
+        self.assertEqual(
+            [row["target"] for row in GUI.filter_rows(
+                rows, "", "Needs attention"
+            )],
+            ["Camera_2_BA_B2"],
+        )
+
+    def test_incorporation_summary_explains_test_scope_and_examples(self) -> None:
+        preview = {
+            "disposition": "ADD",
+            "target_id": "video-A1",
+            "dataset_path": "/test/copied.csv",
+            "rows_before": 4,
+            "rows_added": 2,
+            "rows_after": 6,
+            "proposed_rows_preview": [
+                {"tracking_target_id": "video-A1", "idtracker_animal_id": "0"}
+            ],
+        }
+        summary = GUI.incorporation_summary(preview)
+        self.assertIn("Safe new result", summary)
+        self.assertIn("production data will not change", summary)
+        self.assertIn("Animal 0", summary)
+
+        preview["disposition"] = "ALREADY_PRESENT_IDENTICALLY"
+        self.assertIn("STOP", GUI.incorporation_summary(preview))
+
 
 if __name__ == "__main__":
     unittest.main()

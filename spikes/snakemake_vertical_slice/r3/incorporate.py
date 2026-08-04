@@ -164,6 +164,7 @@ def create_preview(
         "rows_added": 0 if disposition.startswith("ALREADY") else len(proposed_rows),
         "rows_after": len(combined),
         "disposition": disposition,
+        "proposed_rows_preview": proposed_rows[:5],
         "production_data": False,
     }
     manifest_path = output_directory / "preview.json"
