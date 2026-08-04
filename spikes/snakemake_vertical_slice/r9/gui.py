@@ -37,6 +37,7 @@ VIDEO_FILTERS = (
     "Needs TOMLs",
     "Ready for IDtracker",
 )
+ZOOM_LEVELS = (0.25, 0.5, 1.0, 2.0, 3.0, 4.0)
 
 
 def missing_toml_count(row: dict[str, Any]) -> int:
@@ -99,6 +100,33 @@ def scan_summary(result: dict[str, Any]) -> str:
     )
 
 
+def sorted_tomls(
+    rows: list[dict[str, Any]], column: str, reverse: bool
+) -> list[dict[str, Any]]:
+    keys = {
+        "cell": "suggested_cell_label",
+        "status": "status",
+        "file": "toml_filename",
+        "evidence": "evidence",
+    }
+    key = keys[column]
+    return sorted(
+        rows,
+        key=lambda row: str(row.get(key) or "").casefold(),
+        reverse=reverse,
+    )
+
+
+def zoomed_photo(image: tk.PhotoImage, factor: float) -> tk.PhotoImage:
+    if factor < 1:
+        divisor = round(1 / factor)
+        return image.subsample(divisor, divisor)
+    if factor > 1:
+        multiplier = round(factor)
+        return image.zoom(multiplier, multiplier)
+    return image
+
+
 class R9App:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
@@ -119,6 +147,8 @@ class R9App:
         self.busy = False
         self.sort_column = "video_filename"
         self.sort_reverse = False
+        self.toml_sort_column = "cell"
+        self.toml_sort_reverse = False
         self.log_lines: list[str] = []
         self._build()
         self.root.after(150, self.refresh_queue)
@@ -214,9 +244,16 @@ class R9App:
         self.queue.bind("<<TreeviewSelect>>", self.select_video)
 
     def _build_review(self, parent: ttk.Frame) -> None:
-        canvas = tk.Canvas(parent, highlightthickness=0)
+        notebook = ttk.Notebook(parent)
+        notebook.pack(fill="both", expand=True, padx=6, pady=(6, 0))
+        setup_tab = ttk.Frame(notebook)
+        toml_tab = ttk.Frame(notebook)
+        notebook.add(setup_tab, text="Video and occupied cells")
+        notebook.add(toml_tab, text="TOML matches")
+
+        canvas = tk.Canvas(setup_tab, highlightthickness=0)
         scroll = ttk.Scrollbar(
-            parent, orient="vertical", command=canvas.yview,
+            setup_tab, orient="vertical", command=canvas.yview,
             style="R9.Vertical.TScrollbar",
         )
         canvas.configure(yscrollcommand=scroll.set)
@@ -257,15 +294,23 @@ class R9App:
         self.cells_frame = ttk.Frame(content)
         self.cells_frame.pack(fill="x", padx=8, pady=5)
 
-        ttk.Label(content, text="TOMLs that reference this video", font=("", 12, "bold")).pack(
-            anchor="w", padx=8, pady=(8, 2)
-        )
+        toml_header = ttk.Frame(toml_tab)
+        toml_header.pack(fill="x", padx=8, pady=(8, 2))
         ttk.Label(
-            content,
-            text="Suggestions are evidence only. Select the TOMLs you approve for the checked cells.",
+            toml_header,
+            text="TOMLs that reference this video",
+            font=("", 12, "bold"),
+        ).pack(side="left")
+        ttk.Label(
+            toml_tab,
+            text=(
+                "Suggestions are evidence only. Select the TOMLs you approve "
+                "for the occupied cells checked on the first tab. Click any "
+                "column heading to sort."
+            ),
             wraplength=700,
         ).pack(anchor="w", padx=8)
-        toml_frame = ttk.Frame(content)
+        toml_frame = ttk.Frame(toml_tab)
         toml_frame.pack(fill="both", expand=True, padx=8, pady=5)
         columns = ("cell", "status", "file", "evidence")
         self.tomls = ttk.Treeview(toml_frame, columns=columns, show="headings", selectmode="extended", height=9)
@@ -273,7 +318,11 @@ class R9App:
             ("cell", "Cell", 55), ("status", "Relationship", 105),
             ("file", "TOML file", 300), ("evidence", "Why it was suggested", 330),
         ):
-            self.tomls.heading(column, text=label)
+            self.tomls.heading(
+                column,
+                text=label,
+                command=lambda chosen=column: self.sort_toml_table(chosen),
+            )
             self.tomls.column(column, width=width, minwidth=50, stretch=True)
         toml_vertical = ttk.Scrollbar(
             toml_frame, orient="vertical", command=self.tomls.yview,
@@ -290,14 +339,22 @@ class R9App:
         toml_frame.rowconfigure(0, weight=1)
         toml_frame.columnconfigure(0, weight=1)
         self.tomls.bind("<<TreeviewSelect>>", lambda _event: self.update_summary())
-        buttons = ttk.Frame(content)
+        buttons = ttk.Frame(toml_tab)
         buttons.pack(fill="x", padx=8)
         ttk.Button(buttons, text="Select suggested matches", command=self.select_suggestions).pack(side="left")
         ttk.Button(buttons, text="Clear TOML selections", command=lambda: self.tomls.selection_remove(self.tomls.selection())).pack(side="left", padx=6)
-        self.review_summary = tk.StringVar(value="Nothing is saved until you approve the setup.")
-        ttk.Label(content, textvariable=self.review_summary, wraplength=700).pack(fill="x", padx=8, pady=8)
-        self.save_button = ttk.Button(content, text="Approve this video setup", command=self.save_setup)
-        self.save_button.pack(anchor="w", padx=8, pady=(0, 12))
+        footer = ttk.Frame(parent)
+        footer.pack(fill="x", padx=8, pady=8)
+        self.review_summary = tk.StringVar(
+            value="Nothing is saved until you approve the setup."
+        )
+        ttk.Label(footer, textvariable=self.review_summary, wraplength=700).pack(
+            side="left", fill="x", expand=True
+        )
+        self.save_button = ttk.Button(
+            footer, text="Approve this video setup", command=self.save_setup
+        )
+        self.save_button.pack(side="right", padx=(8, 0))
         self.save_button.configure(state="disabled")
 
     def background(self, label: str, work: Callable[[], Any], done: Callable[[Any], None]) -> None:
@@ -460,14 +517,43 @@ class R9App:
             ttk.Checkbutton(self.cells_frame, text=label, variable=variable).grid(
                 row=index // columns, column=index % columns, sticky="w", padx=11, pady=3
             )
+        self.render_tomls()
+        self.update_summary()
+
+    def render_tomls(self) -> None:
+        if self.review is None:
+            return
         self.tomls.delete(*self.tomls.get_children())
         self.toml_rows.clear()
-        for toml in self.review["tomls"]:
+        for toml in sorted_tomls(
+            self.review["tomls"],
+            self.toml_sort_column,
+            self.toml_sort_reverse,
+        ):
             item = self.tomls.insert("", "end", values=(
                 toml.get("suggested_cell_label") or "—", toml["status"],
                 toml["toml_filename"], toml["evidence"],
             ))
             self.toml_rows[item] = toml
+
+    def sort_toml_table(self, column: str) -> None:
+        selected_paths = {
+            self.toml_rows[item]["toml_path"]
+            for item in self.tomls.selection()
+            if item in self.toml_rows
+        }
+        if self.toml_sort_column == column:
+            self.toml_sort_reverse = not self.toml_sort_reverse
+        else:
+            self.toml_sort_column = column
+            self.toml_sort_reverse = False
+        self.render_tomls()
+        selections = [
+            item
+            for item, row in self.toml_rows.items()
+            if row["toml_path"] in selected_paths
+        ]
+        self.tomls.selection_set(selections)
         self.update_summary()
 
     def set_all_cells(self, selected: bool) -> None:
@@ -513,16 +599,100 @@ class R9App:
             messagebox.showinfo("Still image", "The verified still has not loaded yet.")
             return
         window = tk.Toplevel(self.root)
-        window.title("Verified Firebird still — click or press Escape to close")
+        window.title("Verified Firebird still — zoom and pan")
         window.attributes("-fullscreen", True)
-        canvas = tk.Canvas(window, background="black", highlightthickness=0)
-        canvas.pack(fill="both", expand=True)
-        canvas.create_image(
-            window.winfo_screenwidth() // 2, window.winfo_screenheight() // 2,
-            image=self.full_image, anchor="center",
+        toolbar = ttk.Frame(window)
+        toolbar.pack(fill="x", padx=8, pady=8)
+        ttk.Label(
+            toolbar,
+            text=(
+                "Scroll to zoom · drag the image or use the scrollbars to pan · "
+                "Escape closes"
+            ),
+        ).pack(side="left")
+        zoom_label = tk.StringVar(value="100%")
+        ttk.Label(toolbar, textvariable=zoom_label, width=7).pack(
+            side="right", padx=6
         )
-        canvas.bind("<Button-1>", lambda _event: window.destroy())
+
+        frame = ttk.Frame(window)
+        frame.pack(fill="both", expand=True)
+        canvas = tk.Canvas(
+            frame, background="black", highlightthickness=0, cursor="fleur"
+        )
+        vertical = ttk.Scrollbar(
+            frame, orient="vertical", command=canvas.yview,
+            style="R9.Vertical.TScrollbar",
+        )
+        horizontal = ttk.Scrollbar(
+            frame, orient="horizontal", command=canvas.xview,
+            style="R9.Horizontal.TScrollbar",
+        )
+        canvas.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        canvas.grid(row=0, column=0, sticky="nsew")
+        vertical.grid(row=0, column=1, sticky="ns")
+        horizontal.grid(row=1, column=0, sticky="ew")
+        frame.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
+
+        state: dict[str, Any] = {"index": ZOOM_LEVELS.index(1.0), "image": None}
+
+        def render() -> None:
+            factor = ZOOM_LEVELS[state["index"]]
+            displayed = zoomed_photo(self.full_image, factor)
+            state["image"] = displayed
+            canvas.delete("all")
+            canvas.create_image(0, 0, image=displayed, anchor="nw")
+            canvas.configure(scrollregion=(0, 0, displayed.width(), displayed.height()))
+            zoom_label.set(f"{round(factor * 100)}%")
+
+        def change_zoom(direction: int) -> None:
+            state["index"] = max(
+                0, min(len(ZOOM_LEVELS) - 1, state["index"] + direction)
+            )
+            render()
+
+        def fit_window() -> None:
+            window.update_idletasks()
+            available_width = max(1, canvas.winfo_width() - 30)
+            available_height = max(1, canvas.winfo_height() - 30)
+            desired = min(
+                available_width / self.full_image.width(),
+                available_height / self.full_image.height(),
+            )
+            state["index"] = min(
+                range(len(ZOOM_LEVELS)),
+                key=lambda index: abs(ZOOM_LEVELS[index] - desired),
+            )
+            render()
+
+        ttk.Button(toolbar, text="Close", command=window.destroy).pack(side="right")
+        ttk.Button(toolbar, text="Zoom +", command=lambda: change_zoom(1)).pack(
+            side="right", padx=(6, 0)
+        )
+        ttk.Button(toolbar, text="Zoom −", command=lambda: change_zoom(-1)).pack(
+            side="right", padx=(6, 0)
+        )
+        ttk.Button(
+            toolbar,
+            text="100%",
+            command=lambda: (state.update(index=ZOOM_LEVELS.index(1.0)), render()),
+        ).pack(side="right", padx=(6, 0))
+        ttk.Button(toolbar, text="Fit window", command=fit_window).pack(
+            side="right", padx=(6, 0)
+        )
+
+        canvas.bind("<ButtonPress-1>", lambda event: canvas.scan_mark(event.x, event.y))
+        canvas.bind(
+            "<B1-Motion>",
+            lambda event: canvas.scan_dragto(event.x, event.y, gain=1),
+        )
+        canvas.bind(
+            "<MouseWheel>",
+            lambda event: change_zoom(1 if event.delta > 0 else -1),
+        )
         window.bind("<Escape>", lambda _event: window.destroy())
+        window.after(50, fit_window)
 
     def save_setup(self) -> None:
         if self.review is None:

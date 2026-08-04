@@ -488,6 +488,10 @@ Status: focused discovery and setup-review interface implemented on 2026-08-03.
 - Real read-only Firebird verification found six copied videos, 20 matches for
   the selected BA video, and a hash-verified frame-2000 still. No setup was
   approved during developer verification.
+- Operator feedback moved TOML review into its own tab, made every R9 table
+  sortable by its column headers, and replaced the static full-screen still
+  with an in-app viewer supporting fit, 100%, zoom in/out, mouse-wheel zoom,
+  click-drag panning, and visible scrollbars.
 
 ### Reset Stage R10: Multi-Target IDtracker Execution
 

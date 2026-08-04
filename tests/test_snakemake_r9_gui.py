@@ -82,6 +82,24 @@ class R9GUIContractTest(unittest.TestCase):
         self.assertIn("3 too new/partial", summary)
         self.assertIn("No video, cell, or TOML was approved automatically", summary)
 
+    def test_toml_rows_sort_by_every_visible_column(self) -> None:
+        rows = [
+            {
+                "suggested_cell_label": "B2", "status": "Suggested",
+                "toml_filename": "z.toml", "evidence": "filename match",
+            },
+            {
+                "suggested_cell_label": "A1", "status": "Already approved",
+                "toml_filename": "a.toml", "evidence": "exact path",
+            },
+        ]
+        for column in ("cell", "status", "file", "evidence"):
+            result = R9.sorted_tomls(rows, column, False)
+            self.assertEqual(len(result), 2)
+            self.assertEqual(result, R9.sorted_tomls(rows, column, False))
+        self.assertEqual(R9.sorted_tomls(rows, "cell", False)[0]["suggested_cell_label"], "A1")
+        self.assertEqual(R9.sorted_tomls(rows, "file", True)[0]["toml_filename"], "z.toml")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,10 @@ It can:
 - display a hash-verified Firebird-generated still;
 - review the BA A1-D5 or fight A1-C4 occupied-cell grid;
 - show TOMLs whose filename or contents reference the selected video;
+- keep video/cell review and TOML review in separate tabs;
+- sort both video and TOML tables by clicking any column heading;
+- open the original still in an in-app viewer with zoom buttons, mouse-wheel
+  zoom, click-drag panning, and visible horizontal/vertical scrollbars;
 - require explicit selection before approving suggested cell/TOML matches;
 - preserve raw videos and source TOMLs unchanged.
 
